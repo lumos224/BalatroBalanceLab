@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>尖塔牌局 · Balatro Balance Lab</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header><div class="bar">
+  <div class="brand"><i aria-hidden="true">♠</i>尖塔牌局 <small>BALANCE LAB</small></div>
+  <div class="tools"><button id="help">模拟说明</button><button id="export" disabled>↓　导出 CSV</button></div>
+</div></header>
+<main>
+  <div class="headline"><h1>小丑牌数值模拟</h1><span class="badge">BalatroMod　v0.9.8</span></div>
+  <nav aria-label="选择角色" id="heroes"></nav>
+  <div class="layout">
+    <aside class="panel">
+      <div id="portrait"></div>
+      <div class="inner">
+        <div class="between"><h2>测试数值</h2><button class="link" id="reset">恢复原值</button></div>
+        <div id="params"></div>
+        <div class="sep"></div>
+        <h2>牌局设置</h2>
+        <div class="grid">
+          <label>打法<select id="strategy"></select></label>
+          <label>Boss 场景<select id="boss"></select></label>
+          <label>模拟局数<select id="trials"><option>100</option><option>300</option><option>1000</option><option>3000</option><option>10000</option></select></label>
+          <label>起始种子<input id="seed" type="number" min="0" max="999999999" step="1" required></label>
+        </div>
+        <details id="advanced"><summary>高级设置</summary><div class="grid">
+        <label>出牌次数<input id="hands" type="number" min="1" max="8" required></label>
+        <label>弃牌次数<input id="discards" type="number" min="0" max="6" required></label>
+        <label>手牌上限<input id="handSize" type="number" min="5" max="12" required></label>
+        <label>外部加成 (%)<input id="support" type="number" min="0" max="250" required></label>
+        </div></details>
+        <button id="run">▶　运行模拟</button>
+        <div id="progress"><i></i></div>
+        <div id="state" role="status"></div>
+      </div>
+    </aside>
+    <article>
+      <div class="panel overview">
+        <div class="between"><h2 id="resultName">模拟结果</h2><span id="sample"></span></div>
+        <div class="metrics" id="metrics"></div>
+        <div class="between charthead"><h2>各底注达标率</h2><div id="legend"></div></div>
+        <div id="chart"></div>
+        <div id="diagnosis"></div>
+      </div>
+      <section class="panel compare">
+        <div class="between"><h2>方案对比</h2><button id="all" class="link">查看全部角色</button></div>
+        <div class="wide"><table><thead><tr><th>方案</th><th>盲注达标率</th><th>整局通关率</th><th>每手均分</th><th>期末牌数</th></tr></thead><tbody id="results"></tbody></table></div>
+        <small>每局采样 24 个盲注。失利后继续采样，整局通关要求全部达标。固定外部成长，未模拟商店。</small>
+      </section>
+      <details class="panel trace"><summary>逐手复盘 <span id="traceSeed"></span></summary>
+        <div class="grid"><label>查看方案<select id="variant"></select></label><label>选择盲注<select id="blind"></select></label></div>
+        <p id="traceInfo"></p>
+        <div class="wide"><table><thead><tr><th>出牌</th><th>牌型</th><th>效果</th><th>筹码 × 倍率</th><th>得分</th></tr></thead><tbody id="history"></tbody></table></div>
+      </details>
+    </article>
+  </div>
+</main>
+<dialog id="manual">
+  <form method="dialog"><button aria-label="关闭">×</button></form>
+  <h1>如何读懂结果</h1>
+  <h2>比较同一批牌局</h2>
+  <p>调整左侧数值后点击运行。无角色、原版和测试方案使用同一批种子，每个盲注重新洗牌。出牌、消耗或增牌改变了牌库时，后续摸牌会自然分化。表格里的全部角色使用各自原值。</p>
+  <h2>达标与通关</h2>
+  <p>每局 8 个底注，每底注 3 个盲注。盲注达标率统计所有盲注，包括首次失败后的模拟。全部 24 个盲注都赢才算整局通关。相对原值的变化以百分点计，95% 区间按每局配对差值估算，只反映抽样波动。两方案都接近 100% 时，调低外部加成再比较。</p>
+  <h2>打法与环境</h2>
+  <p>多 K 牌组将全部 2、3、4 换成同花色 K。顺子或同花未成型时可退回对子或高牌，有小刀则优先打出。对子尽可能附带杂牌。仅模拟高牌、对子、顺子、同花和同花顺，牌型均为一级。</p>
+  <p>普通目标使用小盲注的 1、1.5、2 倍。指定 Boss 会替代每个符合底注要求的第三关。心脏只在第八底注出现，目标 2.5 倍。当前角色大多与出牌顺序无关，瓦库主要影响出牌顺序和限量删牌。</p>
+  <p>外部加成控制各底注的预设筹码、倍率及乘数成长。没有模拟商店、经济、蜡封、版本、其他小丑牌占槽成本或复杂联动。默认从首轮持有目标角色，铁甲战士可测试提前卖牌。模型独立运行，不会修改 Mod 或存档。</p>
+</dialog>
+<script src="engine.js"></script><script src="app.js"></script>
+</body></html>
