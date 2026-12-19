@@ -7,7 +7,7 @@ const Lab = (() => {
     silent: ['静默猎手', '顺子生成小刀。小刀优先配合对子或高牌打出，计分后消耗。', [
       ['shiv','小刀 · 倍率',20,0,60,1], ['knives','每次生成张数',1,0,4,1]]],
     warrior: ['铁甲战士', '计分后移除计分牌。可模拟限制每手消耗数或中途卖牌。', [
-      ['limit','每手最多移除',5,0,5,1], ['duration','持有盲注数',24,1,24,1]]],
+      ['limit','每手最多移除',5,0,5,1], ['duration','持有盲注数',120,1,120,1]]],
     defect: ['故障机器人','获得时随机填满空槽。黑暗球随获胜次数成长，充能球增加出牌次数。', [
       ['slots','空余小丑槽',4,0,4,1],['electric','电球 · 倍率',10,0,30,1],['ice','冰球 · 筹码',20,0,100,5],['dark','黑暗球 · 每胜成长',0.1,0,0.5,0.01],['plasma','充能球 · 出牌次数',1,0,3,1]]],
     fool: ['愚者','三张计分牌的点数与花色分别互异时永久成长，每手限一次。', [
@@ -20,13 +20,120 @@ const Lab = (() => {
       ['chips','固定筹码',0,0,250,5],['mult','固定倍率',0,0,60,1],['x','倍率乘数',1,1,6,0.05]]]
   };
   const defaults = id => Object.fromEntries(heroes[id][2].map(([key,,value])=>[key,value]));
-  const strategies = {pair:'对子优先', straight:'顺子优先', flush:'同花优先', kings:'多 K 对子'};
-  const bosses = {none:'普通目标',kaka:'咔咔',neow:'涅奥',vakuu:'瓦库',heart:'心脏'};
-  const types = {high:'高牌',pair:'对子',straight:'顺子',flush:'同花',sf:'同花顺'};
-  const goals = [300,800,2000,5000,11000,20000,35000,50000];
+  const J=typeof module==='undefined'?Jokers:require('./jokers');
+  const types={high:'高牌',pair:'对子',two:'两对',three:'三条',straight:'顺子',flush:'同花',house:'葫芦',four:'四条',sf:'同花顺',five:'五条',fh:'同花葫芦',ff:'同花五条'};
+  const strategies={...Object.fromEntries(Object.entries(types).map(([k,v])=>[k,v+'优先'])),royal:'皇家同花顺优先',kings:'多 K 对子'};
+  const bosses={none:'普通目标',kaka:'咔咔',neow:'涅奥',vakuu:'瓦库',heart:'心脏'};
+  const base={high:[5,1,10,1],pair:[10,2,15,1],two:[20,2,20,1],three:[30,3,20,2],straight:[30,4,30,3],flush:[35,4,15,2],house:[40,4,25,2],four:[60,7,30,3],sf:[100,8,40,4],five:[120,12,35,3],fh:[140,14,40,4],ff:[160,16,50,3]};
+  const stakes=['白注','红注','绿注','黑注','蓝注','紫注','橙注','金注'];
+  const targets=[[300,800,2000,5000,11000,20000,35000,50000],[300,900,2600,8000,20000,36000,60000,100000],[300,1000,3200,9000,25000,60000,110000,200000]];
+  function goalAt(a,stake=0){
+    const row=targets[stake>=5?2:stake>=2?1:0];
+    if(a<1)return 100;
+    if(a<=8)return row[a-1];
+    const c=a-8, raw=Math.floor(row[7]*(1.6+(.75*c)**(1+.2*c))**c);
+    if(!Number.isFinite(raw))return Infinity;
+    const unit=10**Math.floor(Math.log10(raw)-1);
+    return Math.floor(raw/unit)*unit;
+  }
+  function handBase(k,l=1){
+    const [c,m,dc,dm]=base[k];
+    return [c+dc*(l-1),m+dm*(l-1)];
+  }
   const support = [[8,1,1],[20,3,1],[33,5,1.25],[58,10,1.5],[95,17,1.75],[130,23,2],[165,30,2],[200,36,2.2]];
-  const base = {high:[5,1],pair:[10,2],straight:[30,4],flush:[35,4],sf:[100,8]};
-  const initial = {strategy:'straight',boss:'none',seed:224,trials:300,hands:4,discards:3,handSize:8,support:100};
+  const initial={strategy:'straight',boss:'none',seed:224,trials:300,hands:4,discards:3,handSize:8,support:100,first:1,last:8,stake:0,level:1,pack:'auto',money:4,enhance:'none',quantity:0};
+  const packs={auto:'自动适配隐藏牌型',normal:'标准 52 张',five:'多 K · 16 张 K',fh:'同花葫芦 · 黑桃 K / Q',ff:'同花五条 · 黑桃 K',royal:'皇家 · 10 至 A'};
+  function deck(mode=false){
+    const cards=[];
+    for(let s=0;s<4;s++)for(let r=2;r<=14;r++){
+      let rank=r,suit=s;
+      if((mode===true||mode==='five')&&r<=4)rank=13;
+      if(mode==='ff'||mode==='fh'){rank=mode==='ff'||r%2?13:12;suit=0}
+      if(mode==='royal'){rank=10+cards.length%5;suit=0}
+      cards.push({r:rank,s:suit,soul:false});
+    }
+    return cards;
+  }
+  function deckMode(config){
+    if(config.pack && config.pack!=='auto')return config.pack;
+    const k=config.strategy;
+    return k==='kings'?'five':packs[k]?k:'normal';
+  }
+  function groups(cards,by){
+    const map=new Map();
+    for(const c of cards){
+      const k=by(c);
+      if(!map.has(k))map.set(k,[]);
+      map.get(k).push(c);
+    }
+    return [...map.values()].sort((a,b)=>b.length-a.length||b[0].r-a[0].r);
+  }
+  function straight(cards,n,shortcut,royal=false){
+    const ranks=[];
+    for(const c of cards)if(c.r&&!ranks[c.r])ranks[c.r]=c;
+    ranks[1]=ranks[14];
+    let best=[];
+    for(let top=14;top>=(royal?14:n);top--){
+      const seq=[];
+      for(let r=top;r>=1 && (royal?r>=10:shortcut||r>top-n);r--){
+        if(ranks[r])seq.push(ranks[r]);
+        else if(shortcut && seq.length && !ranks[r-1])break;
+        if(seq.length===n)break;
+      }
+      if(seq.length>best.length)best=seq;
+      if(best.length===n)break;
+    }
+    return best;
+  }
+  const suitOf=(c,f)=>f.smeared?Number(c.s===1||c.s===3):c.s;
+  function classify(full,f={}){
+    const plain=full.filter(c=>c.r).sort((a,b)=>b.r-a.r);
+    const by=groups(plain,c=>c.r),a=by[0]||[],b=by[1]||[];
+    const n=f.four_fingers?4:5;
+    const flush=groups(plain,c=>suitOf(c,f))[0]||[];
+    const seq=straight(plain,5,f.shortcut);
+    const run=seq.length===5?seq:n===4?straight(plain,4,f.shortcut):seq;
+    const fl=flush.length>=n,st=run.length>=n;
+    const house=a.length===3&&b.length===2;
+    const kind=a.length===5?(fl?'ff':'five'):house?(fl?'fh':'house'):fl&&st?'sf':a.length>=4?'four':fl?'flush':st?'straight':a.length===3?'three':b.length>=2?'two':a.length===2?'pair':'high';
+    const royal=kind==='sf'&&plain.length===5&&plain[4].r===10&&new Set(plain.map(c=>c.r)).size===5;
+    const chosen=f.splash?full:kind==='high'?plain.slice(0,1):['pair','three','four'].includes(kind)?a:kind==='two'?[...a,...b]:kind==='flush'?flush:kind==='straight'?run:kind==='sf'?[...flush,...run]:full;
+    return {full,kind,royal,scored:full.filter(c=>!c.r||chosen.includes(c)),flags:{pair:a.length>=2,three:a.length>=3,two:b.length>=2,four:a.length>=4,straight:st,flush:fl}};
+  }
+  function plan(hand,strategy,f={},fallback=false){
+    const plain=hand.filter(c=>c.r).sort((a,b)=>b.r-a.r),extras=hand.filter(c=>!c.r);
+    const by=groups(plain,c=>c.r);
+    let a=by[0]||[],b=by[1]||[];
+    const pair=by.filter(g=>g.length>=2).sort((x,y)=>y[0].r-x[0].r);
+    if(strategy==='kings')pair.sort((x,y)=>Number(y[0].r===13)-Number(x[0].r===13));
+    const n=f.four_fingers?4:5;
+    let keep=[],want=5;
+    switch(strategy){
+      case 'high': keep=plain.slice(0,1);want=1;break;
+      case 'pair':case 'kings':keep=(pair[0]||a).slice(0,2);want=2;break;
+      case 'two':keep=a.slice(0,2).concat(b.slice(0,2));want=4;break;
+      case 'three':case 'four':case 'five':want=strategy==='three'?3:strategy==='four'?4:5;keep=a.slice(0,want);break;
+      case 'house':keep=a.slice(0,3).concat(b.slice(0,2));break;
+      case 'straight':keep=straight(plain,n,f.shortcut);want=n;break;
+      default:{
+        want=strategy==='royal'?5:['flush','sf'].includes(strategy)?n:5;
+        for(const suits of groups(plain,c=>suitOf(c,f))){
+          const [u=[],v=[]]=groups(suits,c=>c.r);
+          const candidate=strategy==='flush'?suits.slice(0,5):strategy==='fh'?u.slice(0,3).concat(v.slice(0,2)):strategy==='ff'?u.slice(0,5):straight(suits,want,f.shortcut,strategy==='royal');
+          if(candidate.length>keep.length)keep=candidate;
+        }
+      }
+    }
+    const done=keep.length>=want;
+    let full=done?keep.slice():pair.length?pair[0].slice(0,2):plain.slice(0,1);
+    if(!done && fallback && ['five','ff','four','fh','house','two','three'].includes(strategy) && keep.length>=2)full=keep.slice();
+    full.push(...extras.slice(0,5-full.length));
+    if(full.length===2 && full[0].r && full[0].r===full[1].r && !f.dna){
+      for(const c of plain)if(full.length<5&&!full.some(p=>p.r===c.r))full.push(c);
+    }
+    const drop=done||extras.length?[]:plain.filter(c=>!keep.includes(c)).reverse().slice(0,5);
+    return {...classify(full,f),drop};
+  }
   // Each seed uses independent random streams for the deck, orbs, and Vakuu.
   function rng(seed) {
     let x = seed >>> 0;
@@ -44,58 +151,6 @@ const Lab = (() => {
     }
     return cards;
   }
-  function deck(kings=false) {
-    const cards=[];
-    for(let s=0;s<4;s++) for(let r=2;r<=14;r++)
-      cards.push({s,r:kings && r<=4 ? 13 : r,soul:false});
-    return cards;
-  }
-  function straight(cards) {
-    const byRank=[];
-    for(const c of cards) if(c.r && !byRank[c.r]) byRank[c.r]=c;
-    byRank[1]=byRank[14];
-    let best=[];
-    for(let top=14;top>=5;top--){
-      const seq=[];
-      for(let r=top;r>top-5;r--) if(byRank[r]) seq.push(byRank[r]);
-      if(seq.length>best.length) best=seq;
-      if(best.length===5) break;
-    }
-    return best;
-  }
-  function plan(hand,strategy) {
-    const plain=hand.filter(c=>c.r).sort((a,b)=>b.r-a.r);
-    const knives=hand.filter(c=>!c.r);
-    let pair=plain.find((c,i)=>i && c.r===plain[i-1].r);
-    if(strategy==='kings' && plain.filter(c=>c.r===13).length>=2) pair={r:13};
-    let kind=pair?'pair':'high';
-    let scored=pair ? plain.filter(c=>c.r===pair.r).slice(0,2) : plain.slice(0,1);
-    let keep=scored, chase=!pair;
-    if(strategy==='straight'||strategy==='flush'){
-      if(strategy==='straight') keep=straight(plain);
-      else {
-        const groups=[[],[],[],[]];
-        for(const c of plain) groups[c.s].push(c);
-        keep=groups.sort((a,b)=>b.length-a.length)[0].slice(0,5);
-      }
-      if(keep.length===5){
-        const flush=keep.every(c=>c.s===keep[0].s);
-        const run=strategy==='straight'||straight(keep).length===5;
-        kind=flush && run?'sf':flush?'flush':'straight';
-        return {kind,full:keep,scored:keep,drop:[]};
-      }
-      chase=true;
-    }
-    // Use Shivs on incomplete runs instead of discarding to chase another five-card hand.
-    const drop=chase && !knives.length ? plain.filter(c=>!keep.includes(c)).reverse().slice(0,5) : [];
-    scored=scored.concat(knives.slice(0,5-scored.length));
-    const full=scored.slice();
-    if(pair) for(const c of plain){
-      if(full.length>=5) break;
-      if(!full.some(p=>p.r===c.r)) full.push(c);
-    }
-    return {full,scored,drop,kind};
-  }
   function trio(cs) {
     for(let i=0;i<cs.length;i++) for(let j=i+1;j<cs.length;j++) for(let k=j+1;k<cs.length;k++){
       const a=cs[i],b=cs[j],c=cs[k];
@@ -109,12 +164,14 @@ const Lab = (() => {
        (name==='vakuu' && blind<9)) return 'none';
     return name;
   }
-  function scoreHand(id,p,state,play,ante,boost,boss,turn){
-    const {scored,full,kind}=play, [bc,bm,bx]=support[ante];
-    let chips=base[kind][0]+Math.round(bc*boost);
-    let mult=base[kind][1]+Math.round(bm*boost), x=1;
-    for(const c of scored){
-      if(!c.r) mult+=p.shiv;
+  function scoreHand(id,p,state,play,ante,boost,boss,turn,meta={}){
+    const {scored,kind,full}=play,[bc,bm,bx]=support[Math.max(0,Math.min(7,ante))];
+    let [chips,mult]=handBase(kind,meta.level);
+    let x=1;
+    chips+=Math.round(bc*boost);mult+=Math.round(bm*boost);
+    if(meta.j)[chips,mult]=J.score(meta.j,play,[chips,mult],meta);
+    else for(const c of scored){
+      if(!c.r)mult+=p.shiv;
       else chips+=(c.r===14?11:Math.min(c.r,10))+(c.soul?p.soul:0);
     }
     let effect='';
@@ -147,92 +204,147 @@ const Lab = (() => {
     mult*=1+(bx-1)*boost;
     return {chips,mult,points:Math.floor(chips*mult+1e-8),effect};
   }
-  function label(c){return c.r?'♠♥♣♦'[c.s]+({11:'J',12:'Q',13:'K',14:'A'}[c.r]||c.r)+(c.soul?'✦':''):'刀'}
+  function label(c){return c.r?'♠♥♣♦'[c.s]+({11:'J',12:'Q',13:'K',14:'A'}[c.r]||c.r)+(c.soul?'✦':''):c.stone?'石':'刀'}
   function run(config,id,p,seed,trace=false){
-    let cards=deck(config.strategy==='kings');
+    let cards=deck(deckMode(config));
+    if(config.enhance!=='none'&&config.quantity){
+      for(const c of shuffle(cards.slice(),rng(seed+97)).slice(0,config.quantity)){
+        if(config.enhance==='stone'){c.r=0;c.s=-1;c.stone=true}
+        else c.en=config.enhance;
+      }
+    }
     const random=rng(seed),state={growth:0,wrath:false,wins:0,stars:0,orbs:[]};
-    if(id==='defect') for(let i=0;i<p.slots;i++)state.orbs.push(Math.floor(random()*4));
+    const team=config.jokers||[],hero=Number(id!=='none'&&id!=='custom');
+    if(id==='defect')for(let i=0;i<Math.min(p.slots,Math.max(0,4-team.length));i++)state.orbs.push(Math.floor(random()*4));
+    const j=team.length||config.quantity?J.create(config,rng(seed^0x3555),hero+state.orbs.length):null;
     const hands=config.hands+state.orbs.filter(n=>n===3).length*(p.plasma||0);
-    const blinds=[];
-    for(let b=1;b<=24;b++){
-      const ante=Math.floor((b-1)/3), boss=activeBoss(config.boss,b);
-      const goal=goals[ante]*[1,1.5,boss==='heart'?2.5:2][(b-1)%3];
+    const blinds=[],counts={};
+    const first=config.first??1,last=config.last??8;
+    for(let b=(first-1)*3+1;b<=last*3;b++){
+      const ante=Math.ceil(b/3), pos=((b-1)%3+3)%3, index=blinds.length+1;
+      let boss=activeBoss(config.boss,b);
+      if(j){
+        if(id==='warrior'&&index>p.duration)j.hero=0;
+        if(J.begin(j,cards,boss,pos===2,config,types))boss='none';
+        j.boss=boss;
+      }
+      const goal=goalAt(ante,config.stake)*[1,1.5,boss==='heart'?2.5:2][pos];
       const pile=shuffle(cards.slice(),rng(Math.imul(seed,101)+b));
       const order=rng(Math.imul(seed,311)+b);
+      const maxHands=Math.max(1,hands+(j?.extra||0)), drops=j?.drops??Math.max(0,config.discards-Number(config.stake>=4));
+      const limit=j?.limit??config.handSize;
       let hand=[],discards=0,total=0,used=0;
       const log=[];
-      const deal=()=>{while(hand.length<config.handSize && pile.length)hand.push(pile.pop())};
-      for(let t=0;t<hands && total<goal;t++){
+      const deal=()=>{while(hand.length<limit&&pile.length)hand.push(pile.pop())};
+      const remove=c=>{if(cards.includes(c)){cards.splice(cards.indexOf(c),1);if(j)J.destroyed(j,c)}};
+      const planNext=()=>plan(hand,config.strategy,j?.f,discards>=drops||!pile.length);
+      for(let t=0;t<maxHands&&total<goal;t++){
         deal();
-        let play=plan(hand,config.strategy);
-        while(discards<config.discards && play.drop.length && pile.length){
+        let play=planNext();
+        while(discards<drops&&play.drop.length&&pile.length){
           const drop=play.drop.slice(0,pile.length);
+          if(j)J.discard(j,drop,!discards,classify(drop,j.f).kind,remove);
           hand=hand.filter(c=>!drop.includes(c));
-          discards++;deal();play=plan(hand,config.strategy);
+          discards++;deal();play=planNext();
         }
-        const {kind,full,scored}=play;
+        const {kind,full}=play;
         if(!full.length)break;
-        if(boss==='vakuu' && full.length>1){
+        if(boss==='vakuu'&&full.length>1){
           const prev=full.slice();
           shuffle(full,order);
           if(prev.every((c,i)=>full[i]===c))full.push(full.shift());
+          play.scored=full.filter(c=>play.scored.includes(c));
         }
-        const result=scoreHand(id,p,state,play,ante,config.support/100,boss,t);
+        const scored=play.scored;
+        hand=hand.filter(c=>!full.includes(c));
+        const cash=j?.money;
+        if(j){
+          if(!t&&full.length===1&&j.f.dna)for(let i=0;i<j.f.dna;i++){
+            const clone={...full[0]};cards.push(clone);hand.push(clone);j.added++;
+          }
+          J.before(j,play,t);
+        }
+        const level=(config.levels?.[kind]||config.level||1)+(j?.levels[kind]||0);
+        const result=scoreHand(id,p,state,play,ante-1,config.support/100,boss,t,{j,level,held:hand,pile:pile.length,remaining:drops-discards,left:maxHands-1-t,deck:cards,turn:t,wins:state.wins,shiv:p.shiv||0,soul:p.soul||0});
         total+=result.points; used++;
+        const key=play.royal?'royal':kind;
+        counts[key]=(counts[key]||0)+1;
         const names=trace?full.map(label).join(' '):'';
         if(id==='silent'){
           if(kind==='straight'||kind==='sf'){
             for(let i=0;i<p.knives;i++){
               const knife={r:0,s:-1}; cards.push(knife);pile.unshift(knife);
+              if(j)j.added++;
             }
             result.effect='生成 '+p.knives+' 刀';
           }
-          const count=scored.filter(c=>!c.r).length;
-          if(count){cards=cards.filter(c=>c.r||!scored.includes(c)); result.effect='消耗 '+count+' 刀'}
+          const knives=scored.filter(c=>!c.r&&!c.stone);
+          if(knives.length){for(const c of knives)remove(c);result.effect='消耗 '+knives.length+' 刀'}
         }
-        if(id==='warrior' && b<=p.duration){
-          const removed=full.filter(c=>scored.includes(c)).slice(0,p.limit);
-          cards=cards.filter(c=>!removed.includes(c));result.effect='移除 '+removed.length+' 张';
+        if(id==='warrior'&&index<=p.duration){
+          const removed=scored.slice(0,p.limit);
+          for(const c of removed)remove(c);
+          result.effect='移除 '+removed.length+' 张';
         }
         if(id==='necro'){
           const change=full.filter(c=>!scored.includes(c)&&!c.soul);
           for(const c of change)c.soul=true;
           result.effect='转化 '+change.length+' 张';
         }
-        if(trace)log.push({...result,kind,names,total,deck:cards.length});
-        hand=hand.filter(c=>!full.includes(c));
+        if(j){
+          for(const c of scored){
+            if(c.destroy)remove(c);
+            if(c.en==='glass'&&j.chance(4)){remove(c);j.broken++}
+          }
+          if(j.plays===10||j.plays===20||j.discards>=100&&j.f.ramen){
+            j.slots=j.slots.filter(s=>!(s.k==='selzer'&&j.plays>=10||s.k==='ice_cream'&&j.plays>=20||s.k==='ramen'&&j.discards>=100));
+            J.resolve(j);
+          }
+          if(trace&&cash!==j.money)result.effect+=' +$'+(j.money-cash);
+        }
+        if(trace)log.push({...result,level,kind,royal:play.royal,names,total,deck:cards.length});
       }
-      const won=total>=goal;
+      const rescue=total<goal&&total>=goal/4&&!!j?.f.mr_bones;
+      if(rescue)j.slots.splice(j.slots.findIndex(s=>s.k==='mr_bones'),1);
+      const won=total>=goal||rescue;
       if(won)state.wins++;
-      blinds.push({b,boss,goal,total,used,won,log});
+      if(j)J.finish(j,won,cards,hand,discards);
+      blinds.push({b,boss,goal,total,used,won,log,rescue});
     }
-    return {wins:state.wins,deck:cards.length,blinds};
+    return {wins:state.wins,deck:cards.length,blinds,counts,income:j?j.money-(config.money??4):0,items:j?.items||0,saved:j?.saved||0,
+      value:j?.slots.reduce((n,s)=>n+s.sell,0)||0,credit:j?.credit||0,rights:j?.rights||0};
   }
-  function simulate(config,id,p,n=config.trials,start=0) {
-    const perBlind=Array.from({length:24},()=>({wins:0,points:0,used:0}));
-    let wins=0,completed=0,used=0,points=0,deck=0;
-    const rates=[];
+  const totals=['n','wins','completed','used','points','deck','income','items','saved','value','credit','rights'];
+  function simulate(config,id,p,n=config.trials,start=0){
+    const len=((config.last??8)-(config.first??1)+1)*3;
+    if(len<=0||len>120)throw Error('底注范围错误');
+    const acc=Object.fromEntries(totals.map(k=>[k,0]));
+    acc.n=n;acc.counts={};acc.rates=[];
+    acc.perBlind=Array.from({length:len},()=>({wins:0,points:0,used:0}));
     for(let i=start;i<start+n;i++){
       const r=run(config,id,p,config.seed+i);
-      wins+=r.wins; completed+=Number(r.wins===24);deck+=r.deck;
-      rates.push(r.wins/24);
+      for(const key of totals.slice(5))acc[key]+=r[key];
+      for(const k in r.counts)acc.counts[k]=(acc.counts[k]||0)+r.counts[k];
+      acc.wins+=r.wins;acc.completed+=Number(r.wins===len);
+      acc.rates.push(r.wins/len);
       r.blinds.forEach((b,j)=>{
-        perBlind[j].wins+=Number(b.won);perBlind[j].used+=b.used;
-        perBlind[j].points+=b.total;used+=b.used;points+=b.total;
+        acc.perBlind[j].wins+=Number(b.won);acc.perBlind[j].used+=b.used;acc.perBlind[j].points+=b.total;
+        acc.used+=b.used;acc.points+=b.total;
       });
     }
-    return {n,wins,completed,used,points,deck,rates,perBlind};
+    return acc;
   }
   function merge(a,b){
     if(!a)return b;
-    for(const key of ['n','wins','completed','used','points','deck'])a[key]+=b[key];
+    for(const key of totals)a[key]+=b[key];
+    for(const k in b.counts)a.counts[k]=(a.counts[k]||0)+b.counts[k];
     a.rates.push(...b.rates);
     b.perBlind.forEach((s,i)=>{for(const k in s)a.perBlind[i][k]+=s[k]});
     return a;
   }
   function summarize(a){
-    const curve=goals.map((_,i)=>a.perBlind.slice(3*i,3*i+3).reduce((sum,b)=>sum+b.wins,0)/(3*a.n));
-    return {...a,curve,rate:a.wins/(24*a.n),clear:a.completed/a.n,mean:a.points/(a.used||1),left:a.deck/a.n};
+    const curve=Array.from({length:a.perBlind.length/3},(_,i)=>a.perBlind.slice(3*i,3*i+3).reduce((sum,b)=>sum+b.wins,0)/(3*a.n));
+    return {...a,curve,rate:a.wins/(a.perBlind.length*a.n),clear:a.completed/a.n,mean:a.points/(a.used||1),left:a.deck/a.n};
   }
   function paired(a,b){
     if(a.n!==b.n||a.n<2)throw Error('配对样本数不符');
@@ -241,6 +353,6 @@ const Lab = (() => {
     const margin=1.96*Math.sqrt(variance/a.n);
     return {diff,margin};
   }
-  return {heroes,defaults,strategies,bosses,types,initial,deck,plan,trio,scoreHand,run,simulate,merge,summarize,paired,activeBoss};
+  return {classify,base,handBase,goalAt,stakes,packs,deckMode,catalog:J.cards,heroes,defaults,strategies,bosses,types,initial,deck,plan,trio,scoreHand,run,simulate,merge,summarize,paired,activeBoss};
 })();
 if(typeof module!=='undefined') module.exports=Lab;
