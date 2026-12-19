@@ -19,9 +19,9 @@ test('all 12 ranks and the royal display alias',()=>{
   assert.deepEqual(L.handBase('ff',3),[260,22]);
   for(const k of ['five','fh','ff','royal'])assert.ok(play([],{strategy:k,discards:3}).counts[k]);
 });
-test('all 150 original cards and 4 orbs are individually runnable',()=>{
-  assert.equal(Object.values(L.catalog).filter(c=>c.rarity<5).length,150);
-  assert.equal(Object.values(L.catalog).filter(c=>c.rarity===5).length,4);
+test('all 150 original cards, 11 Mod cards and custom cards are individually runnable',()=>{
+  assert.equal(Object.values(L.catalog).filter(c=>c.source==='base').length,150);
+  assert.equal(Object.values(L.catalog).filter(c=>c.source==='mod').length,11);
   for(const [k,c] of Object.entries(L.catalog)){
     assert.ok(c.name&&c.note,k);
     for(const strategy of ['pair','straight','high']){

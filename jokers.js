@@ -1,6 +1,6 @@
 'use strict';
 const Jokers=(()=>{
-  const cards=typeof module==='undefined'?Catalog:require('./catalog');
+  const cards={...(typeof module==='undefined'?Catalog:require('./catalog'))};
   // The short labels follow collection order. Brackets expose external scenario inputs.
   const help=[
     '+4 倍率','方片 +3 倍率','红桃 +3 倍率','黑桃 +3 倍率','梅花 +3 倍率',
@@ -36,12 +36,25 @@ const Jokers=(()=>{
     '+10 倍率','+20 筹码','每胜一关增加 ×0.1','每关 +1 出牌'
   ];
   if(help.length!==Object.keys(cards).length)throw Error('卡牌说明不完整');
-  Object.values(cards).forEach((v,i)=>{v.note=help[i];v.input=v.note.match(/\[(.+)\]/)?.[1]});
+  Object.values(cards).forEach((v,i)=>{v.source=v.rarity===5?'mod':'base';v.note=help[i];v.input=v.note.match(/\[(.+)\]/)?.[1]});
   const common=Object.keys(cards).filter(k=>cards[k].rarity===1);
-  function slot(k,v=0){return {k,v,sell:Math.max(1,Math.floor(cards[k].cost/2)),gain:0}}
-  function create(config,random,hero){
-    const slots=(config.jokers||[]).map(({k,v})=>slot(k,v));
-    return {slots,random,hero,money:config.money??4,items:0,saved:0,credit:0,rights:0,levels:{},counts:{},plays:0,added:0,broken:0,faces:0,lucky:0,discards:0,round:0};
+  const orbs=['electric','ice','dark','plasma'];
+  function slot(k,v=0,params={}){
+    const card=cards[k];
+    return {k,v,sell:card.cost?Math.max(1,Math.floor(card.cost/2)):0,gain:0,
+      params:{...card.defaults,...params},growth:0,stars:0,wrath:false};
+  }
+  function create(config,random,orbRandom=random){
+    const slots=(config.jokers||[]).map(({k,v,params})=>slot(k,v,params));
+    if(slots.length>5)throw Error('最多选择五张小丑牌');
+    // Reserve every chosen slot before generating any orbs.
+    for(const s of slots)if(s.k==='defect'){
+      for(let i=0;i<s.params.slots&&slots.length<5;i++){
+        const k=orbs[Math.floor(orbRandom()*4)];
+        slots.push(slot(k,0,{[k]:s.params[k]}));
+      }
+    }
+    return {slots,random,money:config.money??4,items:0,saved:0,credit:0,rights:0,levels:{},counts:{},plays:0,added:0,broken:0,faces:0,lucky:0,discards:0,round:0};
   }
   function resolve(j){
     const a=j.slots;
@@ -63,6 +76,7 @@ const Jokers=(()=>{
   const pick=(arr,j)=>arr[Math.floor(j.random()*arr.length)];
   function begin(j,cardsIn,boss,isBoss,config,types){
     j.round++; j.seen={}; j.isBoss=isBoss;
+    j.slots=j.slots.filter(s=>s.k!=='warrior'||j.round<=s.params.duration);
     const a=j.slots;
     const sell=s=>{j.money+=s.sell;a.splice(a.indexOf(s),1)};
     let disable=false;
@@ -82,7 +96,7 @@ const Jokers=(()=>{
     resolve(j);
     for(const t of [...j.order]){
       if(!t)continue;
-      if(t.k==='riff_raff')for(let i=0;i<2&&a.length+j.hero<5;i++)a.push(slot(pick(common,j)));
+      if(t.k==='riff_raff')for(let i=0;i<2&&a.length<5;i++)a.push(slot(pick(common,j)));
       if(t.k==='marble'||t.k==='certificate'){
         cardsIn.push(t.k==='marble'?{r:0,s:-1,stone:true}:{r:2+Math.floor(j.random()*13),s:Math.floor(j.random()*4)});
         j.added++;
@@ -98,7 +112,7 @@ const Jokers=(()=>{
     j.credit=f.credit_card?20:0;j.rights=f.ring_master?1:0;
     j.limit=Math.max(1,config.handSize+(f.juggler||0)+2*(f.troubadour||0)-(f.merry_andy||0)-2*(f.stuntman||0)+(f.turtle_bean||0)*Math.max(0,6-j.round));
     j.drops=f.burglar?0:Math.max(0,config.discards-Number(config.stake>=4)+(f.drunkard||0)+3*(f.merry_andy||0));
-    j.extra=3*(f.burglar||0)+(f.plasma||0)-(f.troubadour||0);
+    j.extra=3*(f.burglar||0)+j.order.reduce((n,s)=>n+(s?.k==='plasma'?s.params.plasma:0),0)-(f.troubadour||0);
     return disable||f.chicot;
   }
   function destroyed(j,c){if(face(c,j))j.faces++}
@@ -153,8 +167,8 @@ const Jokers=(()=>{
       const repeat=1+(!left?(f.dusk||0):0)+(r>=2&&r<=5?f.hack||0:0)+(isFace?f.sock_and_buskin||0:0)+(c===scored[0]?2*(f.hanging_chad||0):0)+(j.plays<=10?f.selzer||0:0);
       for(let t=0;t<repeat;t++){
         if(c.stone)chips+=50;
-        else if(!r)mult+=meta.shiv;
-        else chips+=(r===14?11:Math.min(10,r))+(c.soul?meta.soul:0);
+        else if(!r)mult+=c.shiv??meta.shiv;
+        else chips+=(r===14?11:Math.min(10,r))+(c.soul?(c.soulValue??meta.soul):0);
         chips+=c.bonus||0;
         if(c.en==='glass')mult*=2;
         if(c.en==='lucky'){
@@ -200,7 +214,7 @@ const Jokers=(()=>{
         case 'reserved_parking':if(face(c,j)&&j.chance(2))j.money++;break;
       }
     }
-    const count=j.hero+j.slots.length, cash=Math.max(0,j.money);
+    const count=j.slots.length, cash=Math.max(0,j.money);
     for(const [i,s] of order.entries()){
       if(s){
         const {k,v,gain}=s;
@@ -261,9 +275,10 @@ const Jokers=(()=>{
           case 'bootstraps':mult+=2*Math.floor(cash/5);break;
           case 'caino':mult*=1+j.faces+v;break;
           case 'yorick':mult*=1+Math.floor(j.discards/23);break;
-          case 'ice':chips+=20;break;
-          case 'electric':mult+=10;break;
-          case 'dark':mult*=1+wins*.1;break;
+          case 'ice':chips+=s.params.ice;break;
+          case 'electric':mult+=s.params.electric;break;
+          case 'dark':mult*=1+wins*s.params.dark;break;
+          default:if(cards[k].fields)[chips,mult]=meta.apply(s,chips,mult);
         }
       }
       if(f.baseball&&cards[j.slots[i].k].rarity===2)mult*=1.5**f.baseball;
@@ -294,6 +309,6 @@ const Jokers=(()=>{
     }
     j.slots=j.slots.filter(s=>!(s.k==='gros_michel'&&j.chance(6)||s.k==='cavendish'&&j.chance(1000)||['turtle_bean','popcorn'].includes(s.k)&&j.round>=5));
   }
-  return {cards,create,begin,discard,destroyed,before,score,finish,resolve};
+  return {cards,orbs,create,begin,discard,destroyed,before,score,finish,resolve};
 })();
 if(typeof module!=='undefined')module.exports=Jokers;

@@ -2,36 +2,32 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>尖塔牌局 · Balatro Balance Lab</title>
+<title>小丑牌实验室 · Balatro Balance Lab</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header><div class="bar">
-  <div class="brand"><i aria-hidden="true">♠</i>尖塔牌局 <small>BALANCE LAB</small></div>
+  <div class="brand"><i aria-hidden="true">♠</i>小丑牌实验室 <small>BALANCE LAB</small></div>
   <div class="tools"><button id="help">模拟说明</button><button id="export" disabled>↓　导出 CSV</button></div>
 </div></header>
 <main>
-  <div class="headline"><h1>小丑牌数值模拟</h1><span class="badge">原版 150 张　·　尖塔 Mod</span></div>
-  <nav aria-label="选择角色" id="heroes"></nav>
+  <div class="headline"><h1>小丑牌数值模拟</h1><span class="badge">150 张原版　·　11 张 Mod</span></div>
   <section class="panel team">
     <div class="between"><h2>小丑牌组合 <small id="slots"></small></h2><div class="tools"><button id="choose">＋ 添加小丑牌</button><button id="quickRun">运行模拟</button></div></div>
     <div id="lineup"></div>
-    <div class="between"><label>对照方式　<select id="scope"><option value="test">测试组加入组合</option><option value="both">原值与测试组共用组合</option><option value="pure">仅测组合 · 不带角色</option></select></label><button id="clear" class="link">清空组合</button></div>
-    <small id="teamInfo"></small>
+    <div class="between"><small id="teamInfo"></small><div class="tools"><button class="link" id="pin">设为对照</button><button id="clear" class="link">清空组合</button></div></div>
+    <div id="reference" hidden><span id="referenceName"></span><button class="link" id="restore">载入对照</button><button class="link" id="unpin">取消对照</button></div>
   </section>
   <dialog id="picker">
     <form method="dialog"><button aria-label="关闭">×</button></form>
     <h1>添加小丑牌</h1>
-    <div class="filters"><input id="query" type="search" placeholder="搜索名称、效果或英文编号" aria-label="搜索小丑牌"><select id="rarity" aria-label="按稀有度筛选"><option value="0">全部稀有度</option><option value="1">普通</option><option value="2">罕见</option><option value="3">稀有</option><option value="4">传奇</option><option value="5">Mod 球</option></select></div>
+    <div class="sources" id="sources"><button data-source="all" aria-pressed="true">全部</button><button data-source="base">原版 · 150</button><button data-source="mod">Mod · 11</button><button data-source="custom">自定义</button></div>
+    <div class="filters"><input id="query" type="search" placeholder="搜索名称、效果或英文编号" aria-label="搜索小丑牌"><select id="rarity" aria-label="按稀有度筛选"><option value="0">全部稀有度</option><option value="1">普通</option><option value="2">罕见</option><option value="3">稀有</option><option value="4">传奇</option></select></div>
     <small id="total"></small><div id="catalog"></div>
   </dialog>
   <div class="layout">
     <aside class="panel">
-      <div id="portrait"></div>
       <div class="inner">
-        <div id="paramHead" class="between"><h2>测试数值</h2><button class="link" id="reset">恢复原值</button></div>
-        <div id="params"></div>
-        <div class="sep"></div>
         <h2>牌局设置</h2>
         <div class="grid">
           <label>打法<select id="strategy"></select></label>
@@ -63,6 +59,7 @@
     <article>
       <div class="panel overview">
         <div class="between"><h2 id="resultName">模拟结果</h2><span id="sample"></span></div>
+        <small id="pending" hidden>组合或设置已更改，以下为上次结果。</small>
         <small id="teamResult" hidden></small>
         <div class="metrics" id="metrics"></div>
         <div class="between charthead"><h2>各底注达标率</h2><div id="legend"></div></div>
@@ -70,11 +67,11 @@
         <div id="diagnosis"></div>
       </div>
       <section class="panel compare">
-        <div class="between"><h2>方案对比</h2><button id="all" class="link">查看全部角色</button></div>
+        <div class="between"><h2>方案对比</h2></div>
         <div class="wide"><table><thead><tr><th>方案</th><th>盲注达标率</th><th>区间通关率</th><th>每手均分</th><th>期末牌数</th></tr></thead><tbody id="results"></tbody></table></div>
         <small>每底注 3 关，失败后继续采样。区间通关要求所选盲注全部通过。外部加成固定，未模拟完整商店。</small>
       </section>
-      <details class="panel trace" id="breakdown" open><summary>牌型分布与收益 <small>测试组</small></summary><p id="benefit"></p><div id="distribution"></div></details>
+      <details class="panel trace" id="breakdown" open><summary>牌型分布与收益 <small>当前组合</small></summary><p id="benefit"></p><div id="distribution"></div></details>
       <details class="panel trace"><summary>逐手复盘 <span id="traceSeed"></span></summary>
         <div class="grid"><label>查看方案<select id="variant"></select></label><label>选择盲注<select id="blind"></select></label></div>
         <p id="traceInfo"></p>
@@ -87,15 +84,16 @@
   <form method="dialog"><button aria-label="关闭">×</button></form>
   <h1>如何读懂结果</h1>
   <h2>比较同一批牌局</h2>
-  <p>调整左侧数值后点击运行。无角色、原版和测试方案使用同一批种子，每个盲注重新洗牌。出牌、消耗或增牌改变了牌库时，后续摸牌会自然分化。表格里的全部角色使用各自原值。</p>
+  <p>所有小丑牌共用 5 个槽位。可以不选牌，也可以在「添加小丑牌」中选原版牌、Mod 牌或自定义牌。点箭头调整次序，展开卡片的「调整数值」修改参数。故障机器人在开局时填充剩余空槽。</p>
+  <p>默认和空组合比较。点击「设为对照」保存当前组合及数值，再换牌或调整顺序。两组使用相同的牌局设置和种子，每个盲注重新洗牌。消耗和增牌会改变后续摸牌。对照仅保留到页面刷新前。</p>
   <h2>达标与通关</h2>
-  <p>可单测或连测底注 0 至 39，起点按新局初始化，每底注 3 个盲注。底注 39 的目标溢出，记为 ∞。盲注达标率统计所有盲注，包括首次失败后的模拟。所选范围内全部获胜才算区间通关。相对原值的变化以百分点计，95% 区间按每局配对差值估算，只反映抽样波动。两方案都接近 100% 时，调低外部加成再比较。</p>
+  <p>可单测或连测底注 0 至 39，起点按新局初始化，每底注 3 个盲注。底注 39 的目标溢出，记为 ∞。盲注达标率统计所有盲注，包括首次失败后的模拟。所选范围内全部获胜才算区间通关。相对对照组的变化以百分点计，95% 区间按每局配对差值估算，只反映抽样波动。两方案都接近 100% 时，调低外部加成再比较。</p>
   <h2>打法与环境</h2>
   <p>多 K 牌组将全部 2、3、4 换成同花色 K。顺子或同花未成型时可退回对子或高牌，有小刀则优先打出。对子尽可能附带杂牌。支持全部 12 种计分牌型，皇家同花顺沿用同花顺等级。打法设定为追求目标，未成型时按手牌回退。自动牌库为隐藏牌型及皇家同花顺构造重复牌，可切换标准牌库。</p>
-  <p>普通目标使用小盲注的 1、1.5、2 倍。指定 Boss 会替代每个符合底注要求的第三关。心脏只在第八底注出现，目标 2.5 倍。当前角色大多与出牌顺序无关，瓦库主要影响出牌顺序和限量删牌。</p>
-  <p>外部加成控制各底注的预设筹码、倍率及乘数成长。底注 9 起沿用底注 8 外部加成。绿注、紫注改变目标增速，蓝注起少一次弃牌。红注奖励和商店贴纸未模拟。默认从首轮持有目标角色，铁甲战士可测试提前卖牌。模型独立运行，不会修改 Mod 或存档。</p>
+  <p>普通目标使用小盲注的 1、1.5、2 倍。指定 Boss 会替代每个符合底注要求的第三关。心脏只在第八底注出现，目标 2.5 倍。瓦库主要影响出牌顺序和限量删牌。</p>
+  <p>外部加成控制各底注的预设筹码、倍率及乘数成长。底注 9 起沿用底注 8 外部加成。绿注、紫注改变目标增速，蓝注起少一次弃牌。红注奖励和商店贴纸未模拟。铁甲战士可测试提前卖牌。模型独立运行，不会修改 Mod 或存档。</p>
   <h2>小丑牌组合</h2>
-  <p>先结算计分牌、手中牌和组合（从左至右），再结算角色与外部乘数。蓝图和头脑风暴只复制组合内兼容牌。未模拟购买决策、完整蜡封与版本、复杂复制或生成牌连锁。初始资金只叠加牌效收益，不计常规奖金和支出。资源统计按产出次数，不自动使用。卡片上可填商店事件和局前累计值。</p>
+  <p>依次结算计分牌、手中牌、小丑牌组合和外部乘数。小丑牌按从左到右的顺序结算，成长状态每张牌独立保存。蓝图和头脑风暴只复制组合内兼容牌。未模拟购买决策、完整蜡封与版本、复杂复制或生成牌连锁。初始资金只叠加牌效收益，不计常规奖金和支出。资源统计按产出次数，不自动使用。卡片上可填商店事件和局前累计值。</p>
 </dialog>
 <script src="catalog.js"></script><script src="jokers.js"></script><script src="engine.js"></script><script src="app.js"></script>
 </body></html>

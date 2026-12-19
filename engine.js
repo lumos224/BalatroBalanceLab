@@ -21,6 +21,15 @@ const Lab = (() => {
   };
   const defaults = id => Object.fromEntries(heroes[id][2].map(([key,,value])=>[key,value]));
   const J=typeof module==='undefined'?Jokers:require('./jokers');
+  const modInfo={watcher:[2,6,1],silent:[2,6,1],warrior:[1,5,0],defect:[2,6,0],fool:[1,5,1],regent:[2,7,1],necro:[2,6,0],custom:[0,0,1]};
+  for(const [k,[name,note,fields]] of Object.entries(heroes)){
+    const [rarity,cost,copy]=modInfo[k];
+    J.cards[k]={name,note,fields,rarity,cost,copy,source:k==='custom'?'custom':'mod',defaults:defaults(k)};
+  }
+  for(const k of J.orbs){
+    const field=heroes.defect[2].find(([key])=>key===k);
+    Object.assign(J.cards[k],{rarity:1,cost:1,copy:Number(k!=='plasma'),fields:[field],defaults:{[k]:field[2]}});
+  }
   const types={high:'高牌',pair:'对子',two:'两对',three:'三条',straight:'顺子',flush:'同花',house:'葫芦',four:'四条',sf:'同花顺',five:'五条',fh:'同花葫芦',ff:'同花五条'};
   const strategies={...Object.fromEntries(Object.entries(types).map(([k,v])=>[k,v+'优先'])),royal:'皇家同花顺优先',kings:'多 K 对子'};
   const bosses={none:'普通目标',kaka:'咔咔',neow:'涅奥',vakuu:'瓦库',heart:'心脏'};
@@ -164,40 +173,59 @@ const Lab = (() => {
        (name==='vakuu' && blind<9)) return 'none';
     return name;
   }
+  // Advance each physical card once, even if a Blueprint copies its scoring effect.
+  function prepare(k,p,s,scored){
+    if(k==='watcher'){s.active=!!s.wrath;s.wrath=!s.active}
+    if(k==='fool'&&trio(scored))s.growth++;
+    if(k==='regent'){
+      for(const c of scored)if(c.r===13)s.stars++;
+      s.active=s.stars>=p.need;
+      if(s.active)s.stars=Math.min(p.need-1,s.stars-p.need);
+    }
+  }
+  function apply(k,p,s,chips,mult,effects){
+    switch(k){
+      case 'watcher':
+        if(s.active){chips=Math.max(0,chips-p.cost);mult*=p.wrath}
+        else chips+=p.calm;
+        effects?.push(s.active?'愤怒':'平静');break;
+      case 'fool':
+        mult+=s.growth*p.growMult;chips+=s.growth*p.growChips;
+        effects?.push('成长 '+s.growth+' 次');break;
+      case 'regent':
+        if(s.active)mult*=p.factor;
+        effects?.push((s.active?'×'+p.factor+' · ':'')+s.stars+' 星');break;
+      case 'custom':chips+=p.chips;mult=(mult+p.mult)*p.x;break;
+    }
+    return [chips,mult];
+  }
   function scoreHand(id,p,state,play,ante,boost,boss,turn,meta={}){
     const {scored,kind,full}=play,[bc,bm,bx]=support[Math.max(0,Math.min(7,ante))];
     let [chips,mult]=handBase(kind,meta.level);
-    let x=1;
     chips+=Math.round(bc*boost);mult+=Math.round(bm*boost);
-    if(meta.j)[chips,mult]=J.score(meta.j,play,[chips,mult],meta);
-    else for(const c of scored){
-      if(!c.r)mult+=p.shiv;
-      else chips+=(c.r===14?11:Math.min(c.r,10))+(c.soul?p.soul:0);
-    }
-    let effect='';
-    if(id==='watcher'){
-      if(state.wrath){chips=Math.max(0,chips-p.cost); x=p.wrath;effect='愤怒'}
-      else {chips+=p.calm;effect='平静'}
-      state.wrath=!state.wrath;
-    } else if(id==='fool'){
-      if(trio(scored)) state.growth++;
-      mult+=state.growth*p.growMult;chips+=state.growth*p.growChips;
-      effect='成长 '+state.growth+' 次';
-    } else if(id==='regent'){
-      for(const c of scored) if(c.r===13) state.stars++;
-      if(state.stars>=p.need){state.stars=Math.min(p.need-1,state.stars-p.need);x=p.factor}
-      effect=(x>1?'×'+x+' · ':'')+state.stars+' 星';
-    } else if(id==='defect'){
-      for(const orb of state.orbs){
-        if(orb===0) mult+=p.electric;
-        if(orb===1) chips+=p.ice;
-        if(orb===2) mult*=1+state.wins*p.dark;
+    const effects=meta.trace===false?null:[];
+    if(meta.j){
+      for(const slot of meta.j.slots)prepare(slot.k,slot.params,slot,scored);
+      meta.apply=(s,c,m)=>apply(s.k,s.params,s,c,m,effects);
+      [chips,mult]=J.score(meta.j,play,[chips,mult],meta);
+      if(effects&&meta.j.f.defect)effects.push(meta.j.slots.filter(s=>J.orbs.includes(s.k)).map(s=>J.cards[s.k].name).join(' '));
+    }else{
+      for(const c of scored){
+        if(!c.r)mult+=c.shiv??p.shiv;
+        else chips+=(c.r===14?11:Math.min(c.r,10))+(c.soul?c.soulValue??p.soul:0);
       }
-      effect=state.orbs.map(n=>'电冰暗充'[n]).join('');
-    } else if(id==='custom'){
-      chips+=p.chips;mult+=p.mult;x=p.x;
+      // Direct single-hand callers may supply a standalone card and persistent state.
+      if(id!=='none'){
+        prepare(id,p,state,scored);
+        [chips,mult]=apply(id,p,state,chips,mult,effects);
+        if(id==='defect')for(const orb of state.orbs){
+          if(orb===0)mult+=p.electric;
+          if(orb===1)chips+=p.ice;
+          if(orb===2)mult*=1+state.wins*p.dark;
+        }
+      }
     }
-    mult*=x;
+    const effect=effects?.filter(Boolean).join(' · ')||'';
     if(boss==='kaka'){chips*=0.9**turn;mult*=0.9**turn}
     if(boss==='neow') mult*=turn===0?2:0.5;
     if(boss==='heart') mult*=(100-6*full.length)/100;
@@ -213,18 +241,17 @@ const Lab = (() => {
         else c.en=config.enhance;
       }
     }
-    const random=rng(seed),state={growth:0,wrath:false,wins:0,stars:0,orbs:[]};
-    const team=config.jokers||[],hero=Number(id!=='none'&&id!=='custom');
-    if(id==='defect')for(let i=0;i<Math.min(p.slots,Math.max(0,4-team.length));i++)state.orbs.push(Math.floor(random()*4));
-    const j=team.length||config.quantity?J.create(config,rng(seed^0x3555),hero+state.orbs.length):null;
-    const hands=config.hands+state.orbs.filter(n=>n===3).length*(p.plasma||0);
+    // Keep the original single-card API as a shorthand for appending a slot.
+    const team=[...(config.jokers||[])];
+    if(id&&id!=='none')team.push({k:id,params:p});
+    const j=team.length||config.quantity?J.create({...config,jokers:team},rng(seed^0x3555),rng(seed)):null;
+    const state={wins:0},hands=config.hands;
     const blinds=[],counts={};
     const first=config.first??1,last=config.last??8;
     for(let b=(first-1)*3+1;b<=last*3;b++){
-      const ante=Math.ceil(b/3), pos=((b-1)%3+3)%3, index=blinds.length+1;
+      const ante=Math.ceil(b/3), pos=((b-1)%3+3)%3;
       let boss=activeBoss(config.boss,b);
       if(j){
-        if(id==='warrior'&&index>p.duration)j.hero=0;
         if(J.begin(j,cards,boss,pos===2,config,types))boss='none';
         j.boss=boss;
       }
@@ -265,33 +292,41 @@ const Lab = (() => {
           J.before(j,play,t);
         }
         const level=(config.levels?.[kind]||config.level||1)+(j?.levels[kind]||0);
-        const result=scoreHand(id,p,state,play,ante-1,config.support/100,boss,t,{j,level,held:hand,pile:pile.length,remaining:drops-discards,left:maxHands-1-t,deck:cards,turn:t,wins:state.wins,shiv:p.shiv||0,soul:p.soul||0});
+        const result=scoreHand("none",{},state,play,ante-1,config.support/100,boss,t,{j,level,held:hand,pile:pile.length,remaining:drops-discards,left:maxHands-1-t,deck:cards,turn:t,wins:state.wins,trace,shiv:20,soul:25});
         total+=result.points; used++;
         const key=play.royal?'royal':kind;
         counts[key]=(counts[key]||0)+1;
         const names=trace?full.map(label).join(' '):'';
-        if(id==='silent'){
-          if(kind==='straight'||kind==='sf'){
-            for(let i=0;i<p.knives;i++){
-              const knife={r:0,s:-1}; cards.push(knife);pile.unshift(knife);
-              if(j)j.added++;
+        if(j){
+          const notes=trace?[result.effect]:null;
+          if((kind==='straight'||kind==='sf')&&j.f.silent){
+            let added=0;
+            for(const slot of j.order)if(slot?.k==='silent'){
+              for(let i=0;i<slot.params.knives;i++){
+                const knife={r:0,s:-1,shiv:slot.params.shiv};
+                cards.push(knife);pile.unshift(knife);j.added++;added++;
+              }
             }
-            result.effect='生成 '+p.knives+' 刀';
+            notes?.push('生成 '+added+' 刀');
           }
           const knives=scored.filter(c=>!c.r&&!c.stone);
-          if(knives.length){for(const c of knives)remove(c);result.effect='消耗 '+knives.length+' 刀'}
-        }
-        if(id==='warrior'&&index<=p.duration){
-          const removed=scored.slice(0,p.limit);
-          for(const c of removed)remove(c);
-          result.effect='移除 '+removed.length+' 张';
-        }
-        if(id==='necro'){
-          const change=full.filter(c=>!scored.includes(c)&&!c.soul);
-          for(const c of change)c.soul=true;
-          result.effect='转化 '+change.length+' 张';
-        }
-        if(j){
+          if(knives.length){
+            for(const c of knives)remove(c);
+            notes?.push('消耗 '+knives.length+' 刀');
+          }
+          for(const slot of j.slots){
+            if(slot.k==='warrior'){
+              const removed=scored.filter(c=>cards.includes(c)).slice(0,slot.params.limit);
+              for(const c of removed)remove(c);
+              notes?.push('移除 '+removed.length+' 张');
+            }
+            if(slot.k==='necro'){
+              const change=full.filter(c=>!scored.includes(c)&&!c.soul);
+              for(const c of change){c.soul=true;c.soulValue=slot.params.soul}
+              notes?.push('转化 '+change.length+' 张');
+            }
+          }
+          if(notes)result.effect=notes.filter(Boolean).join(' · ');
           for(const c of scored){
             if(c.destroy)remove(c);
             if(c.en==='glass'&&j.chance(4)){remove(c);j.broken++}

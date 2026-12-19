@@ -45,7 +45,9 @@ test('Orbs resolve in slot order, Dark depends on won blinds',()=>{
   assert.equal(score('defect',{wins:5,orbs:[0,1,2]},hand).points,462);
   assert.equal(score('defect',{wins:5,orbs:[2,0,1]},hand).points,322);
   const zero=sim('defect',{...L.defaults('defect'),slots:0});
-  assert.deepEqual(zero,sim('none',{}));
+  // The Defect still occupies a slot and has resale value when it creates no orbs.
+  assert.equal(zero.value/zero.n,3);
+  assert.deepEqual({...zero,value:0},sim('none',{}));
 });
 test('unscored kickers convert without changing deck size or giving instant Chips',()=>{
   const p=L.defaults('necro'),run=L.run({...cfg,strategy:'pair'},'necro',p,11,true);
