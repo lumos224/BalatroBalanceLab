@@ -72,6 +72,11 @@ const Jokers=(()=>{
     for(const s of j.order)if(s)j.f[s.k]=(j.f[s.k]||0)+1;
     j.chance=n=>j.random()<2**(j.f.oops||0)/n;
   }
+  function enhance(c,type,bonus){
+    delete c.en;delete c.soul;delete c.soulValue;
+    if(type==='soul'){c.soul=true;c.soulValue=bonus}
+    else if(type)c.en=type;
+  }
   function face(c,j){return !!j.f.pareidolia||c.r>=11&&c.r<=13}
   const black=c=>c.s===0||c.s===2;
   function suit(c,s,j){return c.en==='wild'||c.s===s||!!(j.f.smeared&&c.r&&black(c)===(s===0||s===2))}
@@ -154,8 +159,8 @@ const Jokers=(()=>{
       case 'square':if(full.length===4)s.gain+=4;break;
       case 'trousers':if(flags.two)s.gain+=2;break;
       case 'obelisk':s.gain=prev>=top?0:s.gain+.2;break;
-      case 'midas_mask':for(const c of full)if(face(c,j)&&c.r)c.en='gold';break;
-      case 'vampire':for(const c of scored)if(c.en){delete c.en;s.gain+=.1}break;
+      case 'midas_mask':for(const c of full)if(face(c,j)&&c.r)enhance(c,'gold');break;
+      case 'vampire':for(const c of scored)if(c.en||c.soul){enhance(c);s.gain+=.1}break;
       case 'sixth_sense':if(turn===0&&full.length===1&&full[0].r===6){grant(j,'spectral');full[0].destroy=true}break;
     }
     for(const s of j.order)if(s)switch(s.k){
@@ -343,6 +348,6 @@ const Jokers=(()=>{
     });
     return interest*(1+(j.f.to_the_moon||0));
   }
-  return {cards,orbs,slot,grant,interestFor,create,begin,discard,destroyed,before,score,finish,resolve};
+  return {cards,orbs,slot,enhance,grant,interestFor,create,begin,discard,destroyed,before,score,finish,resolve};
 })();
 if(typeof module!=='undefined')module.exports=Jokers;

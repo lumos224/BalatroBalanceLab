@@ -173,11 +173,18 @@ const Lab = (() => {
     shuffle(full,random);
     if(prev.every((c,i)=>full[i]===c))full.push(full.shift());
   }
-  function trio(cs) {
+  function trio(cs,flags={}) {
+    const mask=c=>c.en==='wild'?15:flags.smeared?(c.s%2?10:5):1<<c.s;
+    const distinct=(a,b,c)=>{
+      const x=mask(a),y=mask(b),z=mask(c);
+      for(let i=1;i<=8;i*=2)if(x&i)
+        for(let k=1;k<=8;k*=2)if(i!==k&&y&k&&z&~(i|k))return true;
+      return false;
+    };
     for(let i=0;i<cs.length;i++) for(let j=i+1;j<cs.length;j++) for(let k=j+1;k<cs.length;k++){
       const a=cs[i],b=cs[j],c=cs[k];
       if(a.r && b.r && c.r && a.r!==b.r && b.r!==c.r && a.r!==c.r &&
-        a.s!==b.s && b.s!==c.s && a.s!==c.s) return true;
+        !a.debuff&&!b.debuff&&!c.debuff&&distinct(a,b,c)) return true;
     }
     return false;
   }
@@ -191,11 +198,11 @@ const Lab = (() => {
     return name;
   }
   // Advance each physical card once, even if a Blueprint copies its scoring effect.
-  function prepare(k,p,s,scored){
+  function prepare(k,p,s,scored,flags){
     if(k==='watcher'){s.active=!!s.wrath;s.wrath=!s.active}
-    if(k==='fool'&&trio(scored))s.growth++;
+    if(k==='fool'&&trio(scored,flags))s.growth++;
     if(k==='regent'){
-      for(const c of scored)if(c.r===13)s.stars++;
+      for(const c of scored)if(c.r===13&&!c.debuff)s.stars++;
       s.active=s.stars>=p.need;
       if(s.active)s.stars=Math.min(p.need-1,s.stars-p.need);
     }
@@ -223,7 +230,7 @@ const Lab = (() => {
     chips+=Math.round(bc*boost);mult+=Math.round(bm*boost);
     const effects=meta.trace===false?null:[];
     if(meta.j){
-      for(const slot of meta.j.slots)prepare(slot.k,slot.params,slot,scored);
+      for(const slot of meta.j.slots)prepare(slot.k,slot.params,slot,scored,meta.j.f);
       meta.apply=(s,c,m)=>apply(s.k,s.params,s,c,m,effects);
       [chips,mult]=J.score(meta.j,play,[chips,mult],meta);
       if(effects&&meta.j.f.defect)effects.push(meta.j.slots.filter(s=>J.orbs.includes(s.k)).map(s=>J.cards[s.k].name).join(' '));
@@ -314,7 +321,11 @@ const Lab = (() => {
     if(id&&id!=='none')team.push({k:id,params:p});
     const j=market||interactive||config.cashout||team.length||config.quantity?J.create({...config,jokers:team},rng(seed^0x3555),rng(seed)):null;
     const state={wins:0};
-    if(market)Object.assign(j,{market:true,inventory:[],capacity:2});
+    if(market){
+      Object.assign(j,{market:true,inventory:[],capacity:2});
+      // Generated orbs may be traded. The configured starting lineup is retained.
+      for(const slot of j.slots.slice(team.length))slot.auto=true;
+    }
     const blinds=[],counts={};
     const first=config.first??1,last=config.last??8;
     for(let b=(first-1)*3+1;b<=last*3;b++){
@@ -334,13 +345,23 @@ const Lab = (() => {
       const limit=Math.max(1,(j?.limit??config.handSize)-Number(boss==='manacle'));
       let hand=[],discards=0,total=0,used=0;
       const log=[],actions=[],byHand=market?{}:null;
+      const events={knives:0,consumed:0,removed:0,souls:0,soulHits:0,wrath:0,zero:0,regent:0};
       const deal=()=>{while(hand.length<limit&&pile.length)hand.push(pile.pop())};
       const remove=c=>{if(cards.includes(c)){cards.splice(cards.indexOf(c),1);if(j)J.destroyed(j,c)}};
       // Both paths settle the same hand. A preview clones the whole card graph
       // together so held cards and scored cards still point into the cloned deck.
       function evaluate(play,j,cards,hand,t){
         const {kind,full}=play;
+        const spawned=[];
         if(j){
+          if(play.flags.straight&&j.f.silent){
+            for(const slot of j.order)if(slot?.k==='silent'){
+              for(let i=0;i<slot.params.knives;i++){
+                const knife={r:0,s:-1,shiv:slot.params.shiv};
+                spawned.push(knife);cards.push(knife);j.added++;
+              }
+            }
+          }
           if(!t&&full.length===1&&j.f.dna)for(let i=0;i<j.f.dna;i++){
             const clone={...full[0]};cards.push(clone);hand.push(clone);j.added++;
           }
@@ -348,10 +369,10 @@ const Lab = (() => {
         }
         const level=(config.levels?.[kind]||config.level||1)+(j?.levels[kind]||0);
         const result=scoreHand('none',{},state,play,ante-1,(config.support??0)/100,boss,t,{
-          j,level,held:hand,pile:pile.length,remaining:drops-discards,left:maxHands-1-t,
+          j,level,held:hand,pile:pile.length+spawned.length,remaining:drops-discards,left:maxHands-1-t,
           deck:cards,turn:t,wins:state.wins,trace,shiv:20,soul:25
         });
-        return {level,result};
+        return {level,result,spawned};
       }
       function forecast(indices,t){
         const {random,order:ignored,chance,...snapshot}=j;
@@ -449,7 +470,7 @@ const Lab = (() => {
         const scored=play.scored;
         hand=hand.filter(c=>!full.includes(c));
         const cash=j?.money;
-        const {level,result}=evaluate(play,j,cards,hand,t);
+        const {level,result,spawned}=evaluate(play,j,cards,hand,t);
         total+=result.points; used++;
         const key=play.royal?'royal':kind;
         counts[key]=(counts[key]||0)+1;
@@ -457,30 +478,36 @@ const Lab = (() => {
         const names=trace?full.map(label).join(' '):'';
         if(j){
           const notes=trace?[result.effect]:null;
-          if((kind==='straight'||kind==='sf')&&j.f.silent){
-            let added=0;
-            for(const slot of j.order)if(slot?.k==='silent'){
-              for(let i=0;i<slot.params.knives;i++){
-                const knife={r:0,s:-1,shiv:slot.params.shiv};
-                cards.push(knife);pile.unshift(knife);j.added++;added++;
-              }
+          if(market){
+            events.knives+=spawned.length;
+            for(const c of scored)if(c.soul)events.soulHits++;
+            if(j.slots.some(s=>s.k==='watcher'&&s.active)){
+              events.wrath++;
+              if(!result.points)events.zero++;
             }
-            notes?.push('生成 '+added+' 刀');
+            if(j.slots.some(s=>s.k==='regent'&&s.active))events.regent++;
+          }
+          if(spawned.length){
+            pile.unshift(...spawned);
+            notes?.push('生成 '+spawned.length+' 刀');
           }
           const knives=scored.filter(c=>!c.r&&!c.stone);
           if(knives.length){
+            events.consumed+=knives.length;
             for(const c of knives)remove(c);
             notes?.push('消耗 '+knives.length+' 刀');
           }
           for(const slot of j.slots){
             if(slot.k==='warrior'){
               const removed=scored.filter(c=>cards.includes(c)).slice(0,slot.params.limit);
+              events.removed+=removed.length;
               for(const c of removed)remove(c);
               notes?.push('移除 '+removed.length+' 张');
             }
             if(slot.k==='necro'){
               const change=full.filter(c=>!scored.includes(c)&&!c.soul);
-              for(const c of change){c.soul=true;c.soulValue=slot.params.soul}
+              events.souls+=change.length;
+              for(const c of change)J.enhance(c,'soul',slot.params.soul);
               notes?.push('转化 '+change.length+' 张');
             }
           }
@@ -519,7 +546,7 @@ const Lab = (() => {
         const effects=j.money-opening-payout+j.rent;
         const best=Object.keys(byHand).sort((a,b)=>byHand[b]-byHand[a])[0];
         const receipt={b,ante,pos,boss,goal,total,used,won,rescue,discards,opening,reward,unused,
-          best,bestPoints:byHand[best]||0,
+          best,bestPoints:byHand[best]||0,events,
           interest,effects,rent:j.rent,income:j.money-opening,balance:j.money,strategy:config.strategy};
         const frame={receipt,j,cards};
         if(!won||b===last*3)return frame;

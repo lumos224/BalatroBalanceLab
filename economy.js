@@ -3,6 +3,7 @@ const Economy=(()=>{
   'use strict';
   const L=typeof module==='undefined'?Lab:require('./engine');
   const J=typeof module==='undefined'?Jokers:require('./jokers');
+  const policy=typeof module==='undefined'?AutoShop:require('./autoshop');
   const strategies={smart:'自动择优',...L.strategies};
   const planets={high:'冥王星',pair:'水星',two:'天王星',three:'金星',straight:'土星',flush:'木星',
     house:'地球',four:'火星',sf:'海王星',five:'行星 X',fh:'谷神星',ff:'阋神星'};
@@ -63,6 +64,7 @@ const Economy=(()=>{
       return entries.find(([,w])=>(x-=w)<0)[0];
     };
     const owned=new Set(),usedPlanets=new Set(),history=[];
+    let automatic=false;
     let j,deck,receipt,done,record,voucher,offers,pack,paid,freeUsed;
     const has=k=>owned.has(k);
     const tier=k=>has(k+'2')?2:has(k)?1:0;
@@ -81,7 +83,7 @@ const Economy=(()=>{
     const bump=k=>{for(const s of j.slots)if(s.k===k)s.v++};
     function transact(label,change){
       j.money+=change;
-      record.transactions.push({label,change,balance:j.money});
+      record.transactions.push({label,change,balance:j.money,automatic});
     }
     function joker(blocked=[],rare=false){
       const rarity=rare?3:weighted([[1,70],[2,25],[3,5]]);
@@ -182,6 +184,7 @@ const Economy=(()=>{
     function recruit(k,rental=false){
       const s=J.slot(k,0,{},j);
       s.rental=rental;
+      s.auto=automatic;
       s.sell=rental?1:value(k,rate());
       if(k==='fortune_teller')s.v=j.tarots||0;
       if(k==='satellite')s.v=usedPlanets.size;
@@ -233,7 +236,7 @@ const Economy=(()=>{
           if(type==='spectral'){if(hand.length)hand[0].seal=info[2]}
           else if(typeof info[2]==='number'){
             for(const card of plain.filter(x=>x.s!==info[2]).slice(-3))card.s=info[2];
-          }else for(const card of plain.slice(-info[3]))card.en=info[2];
+          }else for(const card of plain.slice(-info[3]))J.enhance(card,info[2]);
       }
     }
     function describe(o,cost){
@@ -270,7 +273,7 @@ const Economy=(()=>{
       if(needsSlot&&j.slots.length>=5)reason='槽位已满';
       else if(!canPay(cost))reason='资金不足';
       else if(o.type==='joker'&&!j.f.ring_master&&j.slots.some(s=>s.k===o.key))reason='已持有';
-      return {type:o.type,key:o.key,name,note,category,cost,reason};
+      return {type:o.type,key:o.key,name,note,category,cost,reason,rental:o.rental};
     }
     function holding(slot){
       const {k,gain,start,v}=slot;
@@ -301,7 +304,7 @@ const Economy=(()=>{
       const interest=J.interestFor({money:j.money-rent,interestCap:cap})*multiplier;
       const levels=Object.fromEntries(Object.keys(planets).map(k=>[k,level(k)]));
       return structuredClone({
-        done,history,receipt,money:j.money,credit:credit(j),interest,rent,interestRate:multiplier,cap:cap*multiplier,
+        done,last:c.last,history,receipt,money:j.money,credit:credit(j),interest,rent,interestRate:multiplier,cap:cap*multiplier,
         nextInterest:interest>=cap*multiplier?null:5*(interest/multiplier+1)+rent,
         levels,deck:deck.length,items:j.items,inventory:j.inventory.map(resource),capacity:j.capacity,team:j.slots.map(holding),owned:[...owned].map(k=>vouchers[k][0]),
         strategy:c.strategy,next:done?null:{ante,pos,boss,goal:L.goalFor(ante,pos,c.stake,boss)},
@@ -380,8 +383,29 @@ const Economy=(()=>{
       else throw Error('未知操作');
       return snapshot();
     }
+    // A step finishes the current shop, including an open pack, and plays
+    // exactly one blind. Use the ordinary transaction checks throughout.
+    function autoStep(){
+      if(done)return snapshot();
+      automatic=true;
+      try{
+        let s=snapshot(),refreshes=0;
+        for(let n=0;n<40;n++){
+          let [action,i]=policy.decide(s);
+          if(action==='reroll'&&++refreshes>2)action='next';
+          s=act(action,i);
+          if(action==='next')return s;
+        }
+        if(pack)act('skip');
+        return act('next');
+      }finally{automatic=false}
+    }
+    function finish(){
+      while(!done)autoStep();
+      return snapshot();
+    }
     advance();
-    return {get state(){return snapshot()},get done(){return done},act};
+    return {get state(){return snapshot()},get done(){return done},act,autoStep,finish};
   }
   return {start,strategies};
 })();
