@@ -1,7 +1,7 @@
 'use strict';
 const $ = id => document.getElementById(id);
 const {initial,strategies,bosses,types}=Lab;
-let latest=null,busy=false,reference=[],source='all';
+let game=null,selected=[],latest=null,busy=false,reference=[],source='all';
 const pct=v=>(100*v).toFixed(1)+'%';
 const pp=v=>(v>0?'+':'')+(100*v).toFixed(2);
 const num=v=>!Number.isFinite(v)?"∞":Math.abs(v)>=1e10?v.toExponential(2):v.toLocaleString('zh-CN',{maximumFractionDigits:2});
@@ -48,14 +48,11 @@ const describe=team=>team.map(s=>nameOf(s.k)).join(' → ')||'空组合';
 function renderTeam(){
   $('slots').textContent=lineup.length+' / 5';
   $('choose').disabled=busy||lineup.length>=5;
-  $('clear').hidden=!lineup.length;
   $('pin').disabled=busy||!lineup.length;
   $('reference').hidden=!reference.length;
   $('referenceName').textContent='对照组　'+describe(reference);
-  $('teamInfo').textContent=!lineup.length?'可直接模拟空组合，也可任选原版、Mod 或自定义牌。':'按从左到右的顺序结算。'+(lineup.some(s=>s.k==='defect')?'故障机器人最多再生成 '+(5-lineup.length)+' 个球。':'')+(reference.length?'':'默认与空组合比较。');
-  $('lineup').innerHTML=Array.from({length:5},(_,i)=>{
-    const s=lineup[i];
-    if(!s)return '<button class="empty" data-add="'+i+'" aria-label="添加第 '+(i+1)+' 张小丑牌"><strong>＋</strong>空槽 '+(i+1)+'</button>';
+  $('teamInfo').textContent=lineup.length?'按从左到右的顺序结算。':'可空手开始，或加入原版、Mod 和自定义小丑牌。';
+  $('lineup').innerHTML=lineup.map((s,i)=>{
     const x=Lab.catalog[s.k];
     return '<div class="slot">'+badge(s.k)+'<b>'+x.name+'</b><small>'+x.note.split(' [')[0]+'</small>'+fields(s,i)+
       '<div class="slotActions">'+(i?'<button class="link" data-left="'+i+'" aria-label="左移'+x.name+'">←</button>':'')+
@@ -72,7 +69,6 @@ $('lineup').oninput=e=>{
 $('lineup').onclick=e=>{
   const t=e.target.closest('button')?.dataset;
   if(!t||busy)return;
-  if(t.add!=null)return openPicker();
   if(t.remove!=null)lineup.splice(+t.remove,1);
   else if(t.reset!=null){
     const s=lineup[t.reset];s.params={...Lab.catalog[s.k].defaults};
@@ -97,14 +93,11 @@ $('pin').onclick=()=>{
   if(!validate())return;
   reference=structuredClone(lineup);renderTeam();edited();
 };
-$('restore').onclick=()=>{lineup.splice(0,lineup.length,...structuredClone(reference));renderTeam();edited()};
 $('unpin').onclick=()=>{reference=[];renderTeam();edited()};
-$('clear').onclick=()=>{lineup.length=0;renderTeam();edited()};
 function validate(){
   const invalid=document.querySelector('aside input:invalid,.team input:invalid');
   if(!invalid)return true;
-  const details=invalid.closest('details');
-  if(details)details.open=true;
+  for(let el=invalid.parentElement;el;el=el.parentElement)if(el.tagName==='DETAILS')el.open=true;
   invalid.reportValidity();return false;
 }
 function scenario(config,s){
@@ -115,10 +108,10 @@ function preview(){
   const c=settings();
   const k=c.strategy==='kings'?'pair':c.strategy==='royal'?'sf':c.strategy;
   const [a,b]=Lab.handBase(k,c.levels[k]||c.level);
-  $('preview').textContent=Lab.packs[Lab.deckMode(c)]+' · '+types[k]+' '+num(a)+' × '+num(b)+'　小盲注 '+num(Lab.goalAt(c.first,c.stake))+' → '+num(Lab.goalAt(c.last,c.stake))+(c.stake>=4?' · 弃牌 −1':'');
+  $('preview').textContent=Lab.packs[Lab.deckMode(c)]+ (live()?'': ' · '+types[k]+' '+num(a)+' × '+num(b))+'　小盲注 '+num(Lab.goalAt(c.first,c.stake))+' → '+num(Lab.goalAt(c.last,c.stake))+(c.stake>=4?' · 弃牌 −1':'');
 }
 function breakdown(s,c){
-  $('benefit').textContent='每局平均　牌效收入 $'+num(s.income/s.n)+'　资源 '+num(s.items/s.n)+'　节省 $'+num(s.saved/s.n)+'　组合售价 $'+num(s.value/s.n)+(s.credit?'　额度 $'+num(s.credit/s.n):'')+(s.rights?'　允许重复购买':'');
+  $('benefit').textContent='每局平均　净收入 $'+num(s.income/s.n)+'　资源 '+num(s.items/s.n)+'　节省 $'+num(s.saved/s.n)+'　组合售价 $'+num(s.value/s.n)+(s.credit?'　额度 $'+num(s.credit/s.n):'')+(s.rights?'　允许重复购买':'');
   $('distribution').innerHTML=Object.entries({...types,royal:'皇家同花顺'}).map(([k,t])=>{
     const n=s.counts[k]||0,rate=n/(s.used||1);
     return '<div title="'+num(n)+' 手" style="--rate:'+rate*100+'%">'+t+' <b>'+pct(rate)+'</b></div>';
@@ -127,11 +120,16 @@ function breakdown(s,c){
 $('strategy').innerHTML=options(strategies);
 $('boss').innerHTML=options(bosses);
 for(const [k,v] of Object.entries(initial)){
+  if(k==='support')continue;
   $(k).value=v;
   $(k).oninput=edited;
 }
+$('seal').onchange=$('edition').onchange=edited;
 function settings(){
-  const config=Object.fromEntries(Object.keys(initial).map(k=>[k,['strategy','boss','pack','enhance'].includes(k)?$(k).value:+$(k).value]));
+  const config=Object.fromEntries(Object.keys(initial).filter(k=>k!=="support").map(k=>[k,['strategy','boss','pack','enhance'].includes(k)?$(k).value:+$(k).value]));
+  config.support=0;config.cashout=true;
+  config.seal=$('seal').value;
+  config.edition=$('edition').value;
   config.levels=Object.fromEntries(levelKeys.filter(k=>$('lv_'+k).value).map(k=>[k,+$('lv_'+k).value]));
   config.jokers=structuredClone(lineup);config.reference=structuredClone(reference);
   return config;
@@ -140,52 +138,29 @@ $('first').onchange=()=>{if(+$('last').value<+$('first').value)$('last').value=$
 $('last').onchange=()=>{if(+$('first').value>+$('last').value)$('first').value=$('last').value;edited()};
 function edited(){
   preview();
+  if(live()){
+    $('state').textContent='';
+    $('run').textContent='开始对局';
+    if(!game||game.done)intro();
+    return;
+  }
+  $('run').textContent='运行对比';
+  document.querySelector('article').hidden=!latest;
+  $('batchIntro').hidden=!!latest;
   const dirty=!latest||JSON.stringify(latest.config)!==JSON.stringify(settings())||!!document.querySelector('aside input:invalid,.team input:invalid');
   $('run').classList.toggle('pending',!!dirty);
   $('pending').hidden=!dirty||!latest;
   $('state').className=dirty?'dirty':'';
-  $('quickRun').disabled=busy||!dirty;
-  $('quickRun').textContent=busy?'模拟中…':dirty?'运行模拟':'已更新';
-  $('state').textContent=dirty?'参数已变动 · 运行后更新结果':'已完成 · 相同种子可复现';
-  $('export').disabled=dirty||busy;
-}
-function graph(){
-  if(!latest)return;
-  const host=$('chart'),width=host.clientWidth,height=host.clientHeight;
-  const {first,last}=latest.config,len=last-first+1;
-  const step=(width-58)/Math.max(1,len-1),x=i=>len===1?width/2:40+i*step,y=v=>height-29-v*(height-44);
-  let content='';
-  for(let i=0;i<=4;i++){
-    const h=y(i/4);
-    content+='<path d="M40 '+h+'H'+(width-12)+'" stroke="#393b48" stroke-dasharray="3 4"/><text x="0" y="'+(h+4)+'">'+i*25+'%</text>';
-  }
-  for(let i=0;i<len;i++) if(i%Math.max(1,Math.ceil(len*46/width))===0)content+='<text x="'+x(i)+'" y="'+(height-6)+'" text-anchor="middle">'+(width>430&&len<=8?'底注 ':'')+(i+first)+'</text>';
-  latest.series.forEach(({stats:{curve},color,current})=>{
-    const path=curve.map((v,i)=>(i?'L':'M')+x(i)+' '+y(v)).join(' ');
-    if(current)content+='<defs><linearGradient id="wash" x2="0" y2="1"><stop stop-color="#71e5bc" stop-opacity=".13"/><stop offset="1" stop-color="#71e5bc" stop-opacity="0"/></linearGradient></defs><path fill="url(#wash)" d="'+path+' V'+y(0)+' H'+x(0)+'Z"/>';
-    content+='<path d="'+path+'" fill="none" stroke="'+color+'" stroke-width="'+(current?3:2)+'" stroke-linejoin="round" '+(!current?'stroke-dasharray="5 4"':'')+'/>';
-    curve.forEach((v,i)=>content+='<circle cx="'+x(i)+'" cy="'+y(v)+'" r="'+(current?3.5:5)+'" fill="'+color+'"/>');
-  });
-  host.innerHTML='<svg role="img" aria-label="各方案的底注达标率曲线">'+content+'</svg><div hidden id="hint"></div>';
-  host.onpointermove=host.onpointerdown=event=>{
-    const i=Math.min(len-1,Math.max(0,Math.round((event.clientX-host.getBoundingClientRect().left-40)/step)));
-    const hint=$('hint');
-    hint.hidden=false;
-    hint.innerHTML='<b>底注 '+(i+first)+'</b>'+latest.series.map(({name,color},j)=>'<br>'+dot(color)+name+'　'+pct(latest.series[j].stats.curve[i])).join('');
-    hint.style.left=Math.max(0,Math.min(width-hint.offsetWidth,x(i)+10))+'px';
-  };
-  host.onpointerleave=()=>$('hint').hidden=true;
+  $('state').textContent=!latest?'':dirty?'参数已变动 · 运行后更新结果':'已完成 · 相同种子可复现';
 }
 function compare(){
   const {series,config}=latest;
   const test=series.at(-1).stats,base=series[0].stats;
   const hasComparison=series.length>1;
   const {diff,margin}=Lab.paired(test,base);
-  $('legend').innerHTML=series.map(s=>'<span>'+dot(s.color)+s.name+'</span>').join('');
   breakdown(test,config);
   $('resultName').textContent=(config.jokers.length?'当前组合':'空组合')+' · '+strategies[config.strategy];
-  const coin=config.boss==='none'?'':'<i class="coin '+config.boss+'"></i>';
-  $('sample').innerHTML=coin+Lab.stakes[config.stake]+' · '+bosses[config.boss]+' · 底注 '+config.first+(config.first===config.last?'':'–'+config.last)+'　'+num(config.trials)+' 局 × '+test.perBlind.length+' 关';
+  $('sample').innerHTML=Lab.stakes[config.stake]+' · '+bosses[config.boss]+' · 底注 '+config.first+(config.first===config.last?'':'–'+config.last)+'　'+num(config.trials)+' 局 × '+test.perBlind.length+' 关';
   $('teamResult').textContent=(config.reference.length?'对照　'+describe(config.reference)+'　 /　':'')+'当前　'+describe(config.jokers);
   $('teamResult').hidden=!hasComparison;
   const metric=(label,value,color='inherit')=>'<div><label>'+label+'</label><strong style="color:'+color+'">'+value+'</strong></div>';
@@ -193,14 +168,14 @@ function compare(){
     metric('较'+series[0].name,hasComparison?pp(diff)+'<sub>百分点</sub>':'—',diff<0?'var(--red)':diff>0?'var(--mint)':'inherit')+
     metric('区间通关率',pct(test.clear))+metric('平均每手得分',num(Math.round(test.mean)));
   const msg=diff>margin?'达标率提高。':diff< -margin?'达标率降低。':'本次样本未显示明确差异。';
-  const caution=test.rate>.98?' 接近满分，建议降低外部加成后再测。':test.left<8?' 牌库接近耗尽，建议缩短持有时间。':'';
+  const caution=test.left<8?' 牌库接近耗尽，建议缩短持有时间。':'';
   $('diagnosis').innerHTML=(hasComparison?'<b>'+msg+'</b>相对'+series[0].name+'的差值 95% 区间为 ['+pp(diff-margin)+', '+pp(diff+margin)+'] 个百分点。':'<b>空组合基准</b>添加小丑牌后运行模拟，即可查看组合带来的变化。')+caution;
   $('results').innerHTML=series.map(({name,stats:s,current,color})=>'<tr class="'+(current?'active':'')+'"><td>'+dot(color)+name+'</td><td>'+pct(s.rate)+'</td><td>'+pct(s.clear)+'</td><td>'+num(Math.round(s.mean))+'</td><td>'+s.left.toFixed(1)+'</td></tr>').join('');
   $('variant').innerHTML=options(series.map(s=>s.name));
   $('variant').value=String(series.length-1);
   $('traceSeed').textContent='首局种子 '+config.seed;
   $('blind').innerHTML=options(Array.from({length:test.perBlind.length},(_,i)=>'底注 '+(config.first+Math.floor(i/3))+' · '+['小盲注','大盲注','Boss'][i%3]));
-  trace();graph();
+  trace();
 }
 function trace(){
   if(!latest)return;
@@ -211,15 +186,14 @@ function trace(){
 }
 function lock(flag){
   busy=flag;
-  $('quickRun').disabled=flag;
-  if(flag)$('quickRun').textContent='模拟中…';
-  document.querySelectorAll('aside input,aside select,.team button,.team input,.team select,#export').forEach(el=>el.disabled=flag);
+  document.body.classList.toggle('playing',flag&&live());
+  document.querySelectorAll('aside input,aside select,.team button,.team input,.team select,#mode').forEach(el=>el.disabled=flag);
   $('choose').disabled=flag||lineup.length>=5;
   $('pin').disabled=flag||!lineup.length;
   $('run').textContent=flag?'停止模拟':'▶　运行模拟';
 }
 let cancel=false;
-async function run(){
+async function batch(){
   if(busy){cancel=true;return}
   if(!validate()){edited();return}
   const config=settings(),n=config.trials;
@@ -260,24 +234,86 @@ async function run(){
     if(cancel){$('state').textContent='已停止 · 未更新结果';}
   }
 }
-function csv(data){
-  const keys=Object.keys(data.config).filter(k=>!['reference','jokers'].includes(k));
-  const records=[['方案','底注','盲注','达标率','平均盲注得分','平均出牌数','区间通关率','期末牌数','组合','参数','每局收入','每局资源','牌型手数',...keys]];
-  for(const s of data.series)s.stats.perBlind.forEach((b,i)=>{
-    const n=s.stats.n;
-    const cfg=scenario(data.config,s);
-    records.push([s.name,Math.floor(i/3)+data.config.first,['小盲注','大盲注','Boss'][i%3],b.wins/n,b.points/n,b.used/n,s.stats.clear,s.stats.left,describe(s.team),JSON.stringify(s.team),s.stats.income/n,s.stats.items/n,JSON.stringify(s.stats.counts),...keys.map(k=>typeof cfg[k]==="object"?JSON.stringify(cfg[k]):cfg[k])]);
-  });
-  return '\uFEFF'+records.map(r=>r.map(v=>'"'+String(v).replaceAll('"','""')+'"').join(',')).join('\r\n');
+
+const live=()=>$('mode').value==='live';
+const desk=$('desk');
+const seals={red:'红封',gold:'金封',blue:'蓝封',purple:'紫封'};
+const editions={foil:'闪箔',holo:'镭射',poly:'多彩'};
+const enhancements={bonus:'奖励',mult:'倍率',glass:'玻璃',steel:'钢铁',lucky:'幸运',gold:'黄金',wild:'万能'};
+function intro(){
+  desk.innerHTML='<h2>手动对局</h2><p>点击「开始对局」发牌。按点击顺序选 1 至 5 张牌，查看本手得分，再决定出牌或弃牌。</p>'+
+    '<p>局中点击箭头调整小丑牌顺序。过关保留资金、成长和牌库变化，失败即结束。</p>'+
+    '<small>标准牌库默认无加成。预览使用本局模拟种子，含随机触发。未模拟商店购买，Boss 仅在符合底注时生效。</small>';
 }
-$('export').onclick=()=>{
-  const link=document.createElement('a');
-  link.href=URL.createObjectURL(new Blob([csv(latest)],{type:'text/csv;charset=utf-8'}));
-  link.download='Balatro-'+latest.config.strategy+'-'+latest.config.seed+'.csv';
-  link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+function display(){
+  const view=game.state,v=view.summary||view;
+  const heading='底注 '+v.ante+' · '+['小盲注','大盲注','Boss · '+bosses[v.boss]][v.pos];
+  const log=v.actions.slice().reverse().map(line=>'<p>'+line+'</p>').join('');
+  desk.innerHTML='<div class="between"><h2>'+heading+'</h2><b>'+(v.items?'生成资源 '+v.items+'　':'')+'$'+num(v.money)+'</b></div>'+
+    '<div class="score">'+num(v.total)+' <small>/ '+num(v.goal)+'</small></div>'+
+    '<progress max="1" value="'+Math.min(1,v.total/v.goal)+'"></progress>';
+  if(view.summary){
+    const title=!v.won?'未过关':game.done?'区间通关':'过关';
+    desk.innerHTML+='<h2>'+title+(v.rescue?' · 骷髅先生救场':'')+'</h2><p>出牌 '+v.used+' 次　常规结算 +$'+num(v.payout)+'</p>'+
+      (game.done?'':'<button data-action="next">下一盲注</button>');
+    if(game.done){lock(false);$('run').textContent='重新开始'}
+  }else{
+    desk.innerHTML+='<div class="between"><span>出牌 '+v.hands+'　弃牌 '+v.drops+'　牌堆 '+v.pile+'</span><b>还差 '+num(v.goal-v.total)+'</b></div>'+
+      '<div id="order">'+v.team.map((k,i)=>'<span>'+(i?'<button data-move="'+i+'" aria-label="左移'+nameOf(k)+'">←</button>':'')+nameOf(k)+'</span>').join('')+'</div>'+
+      '<div id="hand">'+v.hand.map((c,i)=>{
+        const n=selected.indexOf(i);
+        return '<button data-index="'+i+'" aria-pressed="'+(n>=0)+'" class="'+([1,3].includes(c.s)?'red':'')+'" '+(selected.length===5&&n<0?'disabled':'')+'>'+
+          '<small>'+(n>=0?n+1:'')+'</small>'+Lab.label(c)+'<small>'+[enhancements[c.en],seals[c.seal],editions[c.edition]].filter(Boolean).join(' ')+'</small></button>';
+      }).join('')+'</div><p id="estimate" role="status"></p>'+
+      '<div class="tools"><button data-action="play" '+(!selected.length?'disabled':'')+'>出牌</button>'+
+      '<button data-action="discard" '+(!selected.length||!v.drops?'disabled':'')+'>弃牌</button></div>';
+    let info='按出牌顺序选择 1 至 5 张，重新点击可取消。';
+    if(selected.length){
+      const {kind,royal,level,result:r}=v.preview(selected);
+      const gap=v.goal-v.total-r.points;
+      info=(royal?'皇家同花顺':types[kind])+' Lv.'+level+'　'+num(r.chips)+' × '+num(r.mult)+' = '+num(r.points)+
+        (gap<=0?'　可过关':'　还差 '+num(gap))+(r.effect?' · '+r.effect:'');
+    }
+    $('estimate').textContent=info;
+    if(selected.length&&v.drops){
+      const {draws,suits}=v.odds(selected.length);
+      const chances=suits.map((p,i)=>'♠♥♣♦'[i]+' '+pct(p)).join('　');
+      $('estimate').insertAdjacentHTML('afterend','<small class="odds">若弃牌补 '+draws+' 张，至少摸到一张对应花色的概率（含万能牌）<br>'+chances+'</small>');
+    }
+  }
+  if(log)desk.insertAdjacentHTML('beforeend','<details open><summary>本关记录</summary>'+log+'</details>');
+}
+desk.onclick=e=>{
+  const btn=e.target.closest('button');
+  if(!btn||btn.disabled)return;
+  const {index,action,move}=btn.dataset;
+  if(index!=null){
+    const i=+index;
+    selected=selected.includes(i)?selected.filter(x=>x!==i):selected.concat(i);
+  }else if(move!=null)game.act('move',[+move,+move-1]);
+  else{game.act(action,selected);selected=[]}
+  display();
+  if(game.done)desk.scrollIntoView({block:'nearest'});
+  if(index!=null)desk.querySelector('[data-index="'+index+'"]').focus({preventScroll:true});
 };
-$('help').onclick=()=>$('manual').showModal();
+$('mode').onchange=()=>{
+  document.body.className=live()?'live':'batchMode';
+  $('pack').querySelector('[value="auto"]').disabled=live();
+  if(live()&&$('pack').value==='auto')$('pack').value='normal';
+  $('strategy').disabled=live();
+  $('run').classList.remove('pending');
+  edited();
+};
 $('variant').onchange=$('blind').onchange=trace;
-$('quickRun').onclick=$('run').onclick=run;
-window.addEventListener('resize',graph);
-renderTeam();run();
+$('run').onclick=()=>{
+  if(!live())return batch();
+  if(game&&!game.done){
+    game=null;lock(false);edited();return;
+  }
+  if(!validate())return;
+  game=Lab.session(settings());selected=[];
+  lock(!game.done);$('run').textContent='结束对局';
+  display();
+  desk.scrollIntoView({block:'nearest'});
+};
+renderTeam();$('mode').onchange();
