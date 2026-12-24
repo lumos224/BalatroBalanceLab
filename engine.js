@@ -291,7 +291,15 @@ const Lab = (() => {
       }
     };
   }
-  function* rounds(config,id,p,seed,trace,interactive){
+  // The economy controller resumes this generator only after leaving the shop.
+  function campaignRounds(config){
+    return rounds(config,'none',{},config.seed,false,false,true);
+  }
+  function goalFor(ante,pos,stake,boss){
+    const factor={needle:1,wall:4,vessel:6,heart:2.5}[boss]??2;
+    return goalAt(ante,stake)*[1,1.5,factor][pos];
+  }
+  function* rounds(config,id,p,seed,trace,interactive,market=false){
     let cards=deck(deckMode(config));
     if(config.quantity){
       for(const c of shuffle(cards.slice(),rng(seed+97)).slice(0,config.quantity)){
@@ -304,27 +312,28 @@ const Lab = (() => {
     // Keep the original single-card API as a shorthand for appending a slot.
     const team=[...(config.jokers||[])];
     if(id&&id!=='none')team.push({k:id,params:p});
-    const j=interactive||config.cashout||team.length||config.quantity?J.create({...config,jokers:team},rng(seed^0x3555),rng(seed)):null;
-    const state={wins:0},hands=config.hands;
+    const j=market||interactive||config.cashout||team.length||config.quantity?J.create({...config,jokers:team},rng(seed^0x3555),rng(seed)):null;
+    const state={wins:0};
+    if(market)Object.assign(j,{market:true,inventory:[],capacity:2});
     const blinds=[],counts={};
     const first=config.first??1,last=config.last??8;
     for(let b=(first-1)*3+1;b<=last*3;b++){
       const ante=Math.ceil(b/3), pos=((b-1)%3+3)%3;
+      const opening=j?.money;
       let boss=activeBoss(config.boss,b);
       if(j){
         if(J.begin(j,cards,boss,pos===2,config,types))boss='none';
         j.boss=boss;
       }
-      const bossFactor={needle:1,wall:4,vessel:6,heart:2.5}[boss]??2;
-      const goal=goalAt(ante,config.stake)*[1,1.5,bossFactor][pos];
+      const goal=goalFor(ante,pos,config.stake,boss);
       const pile=shuffle(cards.slice(),rng(Math.imul(seed,101)+b));
       const order=rng(Math.imul(seed,311)+b);
-      const maxHands=boss==='needle'?1:Math.max(1,hands+(j?.extra||0));
+      const maxHands=boss==='needle'?1:Math.max(1,config.hands+(j?.extra||0));
       const drops=boss==='water'?0:j?.drops??Math.max(0,config.discards-Number(config.stake>=4));
       if(j)j.drops=drops;
       const limit=Math.max(1,(j?.limit??config.handSize)-Number(boss==='manacle'));
       let hand=[],discards=0,total=0,used=0;
-      const log=[],actions=[];
+      const log=[],actions=[],byHand=market?{}:null;
       const deal=()=>{while(hand.length<limit&&pile.length)hand.push(pile.pop())};
       const remove=c=>{if(cards.includes(c)){cards.splice(cards.indexOf(c),1);if(j)J.destroyed(j,c)}};
       // Both paths settle the same hand. A preview clones the whole card graph
@@ -355,7 +364,51 @@ const Lab = (() => {
         const held=copy.hand.filter(c=>!full.includes(c));
         return {kind:play.kind,royal:play.royal,...evaluate(play,copy.snapshot,copy.cards,held,t)};
       }
-      const planNext=()=>plan(hand,config.strategy,j?.f,discards>=drops||!pile.length);
+      // Compare plausible plays using only visible cards. No draw or effect RNG
+      // is consumed or inspected during automatic decisions.
+      function smartPlan(t){
+        const options=new Map();
+        const offer=full=>{
+          if(!full.length)return;
+          const key=full.map(c=>hand.indexOf(c)).join(',');
+          if(!options.has(key))options.set(key,classify(full,j.f));
+        };
+        for(const k of Object.keys(types)){
+          const p=plan(hand,k,j.f,true);
+          offer(p.full);
+          if(p.scored.length!==p.full.length)offer(p.scored);
+        }
+        for(const c of hand)offer([c]);
+        for(const g of groups(hand.filter(c=>c.r),c=>c.r)){
+          if(g.length>=2)offer(g.slice(0,2));
+        }
+        const {order:ignored,random,chance,...base}=j;
+        let best,points=-1;
+        for(const p of options.values()){
+          const copy=structuredClone({base,cards,hand,p});
+          copy.base.random=()=>.51;
+          J.resolve(copy.base);
+          const held=copy.hand.filter(c=>!copy.p.full.includes(c));
+          const value=evaluate(copy.p,copy.base,copy.cards,held,t).result.points;
+          if(value>points){best=p;points=value}
+        }
+        best.drop=[];
+        if(discards>=drops||!pile.length||points>=goal-total||points>=(goal-total)/(maxHands-t)&&points>=220)return best;
+        const suited=plan(hand,'flush',j.f),run=plan(hand,'straight',j.f);
+        const plain=hand.filter(c=>c.r);
+        const target=j.f.four_fingers?3:4;
+        const closeFlush=suitGroups(plain,j.f)[0]?.length>=target;
+        const closeRun=straight(plain,target+1,j.f.shortcut).length>=target;
+        if(['high','pair','two','three'].includes(best.kind)){
+          if(closeFlush&&suited.drop.length)best.drop=suited.drop;
+          else if(closeRun&&run.drop.length)best.drop=run.drop;
+          else if(['two','three'].includes(best.kind))best.drop=plan(hand,'house',j.f).drop;
+          else best.drop=suited.drop.length?suited.drop:run.drop;
+        }
+        return best;
+      }
+      const planNext=t=>market&&config.strategy==='smart'?smartPlan(t):
+        plan(hand,config.strategy,j?.f,discards>=drops||!pile.length);
       for(let t=0;t<maxHands&&total<goal;t++){
         deal();
         let play;
@@ -377,7 +430,7 @@ const Lab = (() => {
             if(input.action==='play'){play=classify(chosen,j.f);break}
             drop=chosen;
           }else{
-            play=planNext();
+            play=planNext(t);
             if(discards>=drops||!play.drop.length||!pile.length)break;
             drop=play.drop.slice(0,pile.length);
           }
@@ -400,6 +453,7 @@ const Lab = (() => {
         total+=result.points; used++;
         const key=play.royal?'royal':kind;
         counts[key]=(counts[key]||0)+1;
+        if(market)byHand[kind]=(byHand[kind]||0)+result.points;
         const names=trace?full.map(label).join(' '):'';
         if(j){
           const notes=trace?[result.effect]:null;
@@ -435,9 +489,11 @@ const Lab = (() => {
             if(c.destroy)remove(c);
             if(c.en==='glass'&&j.chance(4)){remove(c);j.broken++}
           }
-          if(j.plays===10||j.plays===20||j.discards>=100&&j.f.ramen){
-            j.slots=j.slots.filter(s=>!(s.k==='selzer'&&j.plays>=10||s.k==='ice_cream'&&j.plays>=20||s.k==='ramen'&&j.discards>=100));
-            J.resolve(j);
+          if(j.f.selzer||j.f.ice_cream||j.f.ramen){
+            const count=j.slots.length;
+            j.slots=j.slots.filter(s=>!(s.k==='selzer'&&j.plays-s.start.plays>=10||
+              s.k==='ice_cream'&&j.plays-s.start.plays>=20||s.k==='ramen'&&j.discards-s.start.discards>=100));
+            if(j.slots.length!==count)J.resolve(j);
           }
           if(trace&&cash!==j.money)result.effect+=' +$'+(j.money-cash);
         }
@@ -448,15 +504,28 @@ const Lab = (() => {
       if(rescue)j.slots.splice(j.slots.findIndex(s=>s.k==='mr_bones'),1);
       const won=total>=goal||rescue;
       if(won)state.wins++;
-      const cashout=interactive||config.cashout;
+      const cashout=market||interactive||config.cashout;
+      if(market)j.rent=won?3*j.slots.filter(s=>s.rental).length:0;
       const interest=j?J.finish(j,won,cards,hand,discards,cashout):0;
-      let payout=0;
+      let payout=0,reward=0,unused=0;
       if(won&&cashout){
-        const reward=[config.stake>=1?0:3,4,ante>0&&ante%8===0?8:5][pos];
-        payout=reward+maxHands-used+interest;
+        reward=[config.stake>=1?0:3,4,ante>0&&ante%8===0?8:5][pos];
+        unused=maxHands-used;
+        payout=reward+unused+interest;
         j.money+=payout;
       }
       const summary={b,ante,pos,boss,goal,total,used,won,log,rescue,payout,money:j?.money,items:j?.items,actions};
+      if(market){
+        const effects=j.money-opening-payout+j.rent;
+        const best=Object.keys(byHand).sort((a,b)=>byHand[b]-byHand[a])[0];
+        const receipt={b,ante,pos,boss,goal,total,used,won,rescue,discards,opening,reward,unused,
+          best,bestPoints:byHand[best]||0,
+          interest,effects,rent:j.rent,income:j.money-opening,balance:j.money,strategy:config.strategy};
+        const frame={receipt,j,cards};
+        if(!won||b===last*3)return frame;
+        yield frame;
+        continue;
+      }
       blinds.push(summary);
       if(interactive){
         if(!won||b===last*3)return {summary,complete:won};
@@ -505,6 +574,6 @@ const Lab = (() => {
     const margin=1.96*Math.sqrt(variance/a.n);
     return {diff,margin};
   }
-  return {drawOdds,session,label,classify,base,handBase,goalAt,stakes,packs,deckMode,catalog:J.cards,heroes,defaults,strategies,bosses,types,initial,deck,plan,trio,scoreHand,run,simulate,merge,summarize,paired,activeBoss};
+  return {campaignRounds,rng,goalFor,drawOdds,session,label,classify,base,handBase,goalAt,stakes,packs,deckMode,catalog:J.cards,heroes,defaults,strategies,bosses,types,initial,deck,plan,trio,scoreHand,run,simulate,merge,summarize,paired,activeBoss};
 })();
 if(typeof module!=='undefined') module.exports=Lab;

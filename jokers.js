@@ -39,9 +39,11 @@ const Jokers=(()=>{
   Object.values(cards).forEach((v,i)=>{v.source=v.rarity===5?'mod':'base';v.note=help[i];v.input=v.note.match(/\[(.+)\]/)?.[1]});
   const common=Object.keys(cards).filter(k=>cards[k].rarity===1);
   const orbs=['electric','ice','dark','plasma'];
-  function slot(k,v=0,params={}){
+  function slot(k,v=0,params={},j={}){
     const card=cards[k];
-    return {k,v,sell:card.cost?Math.max(1,Math.floor(card.cost/2)):0,gain:0,
+    // A card acquired mid-run starts its own timers and growth counters.
+    const {round=0,plays=0,discards=0,added=0,lucky=0,broken=0,faces=0}=j;
+    return {k,v,start:{round,plays,discards,added,lucky,broken,faces},sell:card.cost?Math.max(1,Math.floor(card.cost/2)):0,gain:0,
       params:{...card.defaults,...params},growth:0,stars:0,wrath:false};
   }
   function create(config,random,orbRandom=random){
@@ -74,6 +76,13 @@ const Jokers=(()=>{
   const black=c=>c.s===0||c.s===2;
   function suit(c,s,j){return c.en==='wild'||c.s===s||!!(j.f.smeared&&c.r&&black(c)===(s===0||s===2))}
   const pick=(arr,j)=>arr[Math.floor(j.random()*arr.length)];
+  function grant(j,type,key){
+    if(j.market){
+      if(j.inventory.filter(o=>!o.negative).length>=j.capacity)return;
+      j.inventory.push({type,key,cost:type==='spectral'?4:3,bonus:0});
+    }
+    j.items++;
+  }
   function begin(j,cardsIn,boss,isBoss,config,types){
     j.round++; j.seen={}; j.isBoss=isBoss;
     j.slots=j.slots.filter(s=>s.k!=='warrior'||j.round<=s.params.duration);
@@ -88,20 +97,20 @@ const Jokers=(()=>{
         s.gain+=.5;
         const other=pick(a.filter(t=>t!==s),j);if(other)a.splice(a.indexOf(other),1);
       }
-      if(s.k==='diet_cola'&&s.v===j.round){sell(s);j.items++}
-      if(s.k==='invisible'&&j.round===3&&a.length>1){sell(s);a.push({...pick(a,j)})}
+      if(!j.market&&s.k==='diet_cola'&&s.v===j.round){sell(s);j.items++}
+      if(!j.market&&s.k==='invisible'&&j.round===3&&a.length>1){sell(s);a.push({...pick(a,j)})}
       if(s.k==='luchador'&&boss!=='none'){sell(s);disable=true}
       if(s.k==='hit_the_road')s.gain=0;
     }
     resolve(j);
     for(const t of [...j.order]){
       if(!t)continue;
-      if(t.k==='riff_raff')for(let i=0;i<2&&a.length<5;i++)a.push(slot(pick(common,j)));
+      if(t.k==='riff_raff')for(let i=0;i<2&&a.length<5;i++)a.push(slot(pick(common,j),0,{},j));
       if(t.k==='marble'||t.k==='certificate'){
         cardsIn.push(t.k==='marble'?{r:0,s:-1,stone:true}:{r:2+Math.floor(j.random()*13),s:Math.floor(j.random()*4)});
         j.added++;
       }
-      if(t.k==='cartomancer')j.items++;
+      if(t.k==='cartomancer')grant(j,'tarot');
     }
     resolve(j);
     const f=j.f;
@@ -110,7 +119,7 @@ const Jokers=(()=>{
     j.ancient=pick([0,1,2,3].filter(s=>s!==j.ancient),j);
     j.todo=pick(Object.keys(types).slice(0,9),j);
     j.credit=f.credit_card?20:0;j.rights=f.ring_master?1:0;
-    j.limit=Math.max(1,config.handSize+(f.juggler||0)+2*(f.troubadour||0)-(f.merry_andy||0)-2*(f.stuntman||0)+(f.turtle_bean||0)*Math.max(0,6-j.round));
+    j.limit=Math.max(1,config.handSize+(f.juggler||0)+2*(f.troubadour||0)-(f.merry_andy||0)-2*(f.stuntman||0)+a.reduce((n,s)=>n+(s.k==='turtle_bean'?Math.max(0,6-j.round+s.start.round):0),0));
     j.drops=f.burglar?0:Math.max(0,config.discards-Number(config.stake>=4)+(f.drunkard||0)+3*(f.merry_andy||0));
     j.extra=3*(f.burglar||0)+j.order.reduce((n,s)=>n+(s?.k==='plasma'?s.params.plasma:0),0)-(f.troubadour||0);
     return disable||f.chicot;
@@ -118,7 +127,7 @@ const Jokers=(()=>{
   function destroyed(j,c){if(face(c,j))j.faces++}
   function discard(j,drop,first,kind,remove){
     j.discards+=drop.length;
-    j.items+=drop.filter(c=>c.seal==='purple').length;
+    for(const card of drop)if(card.seal==='purple')grant(j,'tarot');
     for(const s of j.slots)switch(s.k){
       case 'green_joker':s.gain=Math.max(0,s.gain-1);break;
       case 'castle':s.gain+=3*drop.filter(c=>suit(c,j.castle,j)).length;break;
@@ -134,7 +143,7 @@ const Jokers=(()=>{
 
   function before(j,p,turn){
     const {kind,flags,scored,full}=p;
-    j.plays++;
+    j.plays++;j.lastKind=kind;
     const top=Math.max(0,...Object.values(j.counts)),prev=j.counts[kind]||0;
     j.counts[kind]=prev+1;
     j.seen[kind]=(j.seen[kind]||0)+1;
@@ -147,14 +156,14 @@ const Jokers=(()=>{
       case 'obelisk':s.gain=prev>=top?0:s.gain+.2;break;
       case 'midas_mask':for(const c of full)if(face(c,j)&&c.r)c.en='gold';break;
       case 'vampire':for(const c of scored)if(c.en){delete c.en;s.gain+=.1}break;
-      case 'sixth_sense':if(turn===0&&full.length===1&&full[0].r===6){j.items++;full[0].destroy=true}break;
+      case 'sixth_sense':if(turn===0&&full.length===1&&full[0].r===6){grant(j,'spectral');full[0].destroy=true}break;
     }
     for(const s of j.order)if(s)switch(s.k){
       case 'space':if(j.chance(4))j.levels[kind]=(j.levels[kind]||0)+1;break;
-      case 'superposition':if(flags.straight&&full.some(c=>c.r===14))j.items++;break;
-      case 'seance':if(kind==='sf')j.items++;break;
+      case 'superposition':if(flags.straight&&full.some(c=>c.r===14))grant(j,'tarot');break;
+      case 'seance':if(kind==='sf')grant(j,'spectral');break;
       case 'todo_list':if(kind===j.todo)j.money+=4;break;
-      case 'vagabond':if(j.money<=4)j.items++;break;
+      case 'vagabond':if(j.money<=4)grant(j,'tarot');break;
       case 'matador':if(j.boss!=='none')j.money+=8;break;
     }
   }
@@ -165,7 +174,7 @@ const Jokers=(()=>{
     const firstFace=scored.find(c=>face(c,j));
     for(const c of scored){
       const r=c.r,isFace=face(c,j);
-      const repeat=1+Number(c.seal==='red')+(!left?(f.dusk||0):0)+(r>=2&&r<=5?f.hack||0:0)+(isFace?f.sock_and_buskin||0:0)+(c===scored[0]?2*(f.hanging_chad||0):0)+(j.plays<=10?f.selzer||0:0);
+      const repeat=1+Number(c.seal==='red')+(!left?(f.dusk||0):0)+(r>=2&&r<=5?f.hack||0:0)+(isFace?f.sock_and_buskin||0:0)+(c===scored[0]?2*(f.hanging_chad||0):0)+(f.selzer||0);
       for(let t=0;t<repeat;t++){
         if(c.stone)chips+=50;
         else if(!r)mult+=c.shiv??meta.shiv;
@@ -188,7 +197,7 @@ const Jokers=(()=>{
           case 'lusty_joker':if(suit(c,1,j))mult+=3;break;
           case 'wrathful_joker':if(suit(c,0,j))mult+=3;break;
           case 'gluttenous_joker':if(suit(c,2,j))mult+=3;break;
-          case '8_ball':if(r===8&&j.chance(4))j.items++;break;
+          case '8_ball':if(r===8&&j.chance(4))grant(j,'tarot');break;
           case 'fibonacci':if([14,2,3,5,8].includes(r))mult+=8;break;
           case 'scary_face':if(isFace)chips+=30;break;
           case 'even_steven':if(r&&r<=10&&r%2===0)mult+=4;break;
@@ -242,7 +251,7 @@ const Jokers=(()=>{
           case 'ceremonial':case 'ride_the_bus':case 'trousers':case 'green_joker':mult+=gain;break;
           case 'banner':chips+=30*remaining;break;
           case 'mystic_summit':if(!remaining)mult+=15;break;
-          case 'loyalty_card':if(j.plays%6===0)mult*=4;break;
+          case 'loyalty_card':if((j.plays-s.start.plays)%6===0)mult*=4;break;
           case 'misprint':mult+=Math.floor(j.random()*24);break;
           case 'steel_joker':mult*=1+.2*deck.filter(c=>c.en==='steel').length;break;
           case 'abstract':mult+=3*count;break;
@@ -250,26 +259,26 @@ const Jokers=(()=>{
           case 'supernova':mult+=j.counts[kind];break;
           case 'blackboard':if(held.every(c=>c.en==='wild'||black(c)))mult*=3;break;
           case 'runner':case 'square':case 'castle':case 'wee':chips+=gain;break;
-          case 'ice_cream':chips+=Math.max(0,105-5*j.plays);break;
+          case 'ice_cream':chips+=Math.max(0,105-5*(j.plays-s.start.plays));break;
           case 'blue_joker':chips+=2*meta.pile;break;
           case 'constellation':mult*=1+.1*v;break;
           case 'cavendish':mult*=3;break;
           case 'card_sharp':if(j.seen[kind]>1)mult*=3;break;
           case 'red_card':mult+=3*v;break;
           case 'madness':case 'obelisk':case 'vampire':case 'campfire':case 'hit_the_road':mult*=1+gain;break;
-          case 'hologram':mult*=1+.25*(j.added+v);break;
+          case 'hologram':mult*=1+.25*(j.added-s.start.added+v);break;
           case 'erosion':mult+=4*Math.max(0,52-deck.length);break;
           case 'fortune_teller':mult+=v;break;
           case 'stone':chips+=25*deck.filter(c=>c.stone).length;break;
-          case 'lucky_cat':mult*=1+.25*j.lucky;break;
+          case 'lucky_cat':mult*=1+.25*(j.lucky-s.start.lucky);break;
           case 'bull':chips+=2*cash;break;
           case 'flash':mult+=2*v;break;
-          case 'popcorn':mult+=Math.max(0,24-j.round*4);break;
-          case 'ramen':mult*=Math.max(1,2-j.discards*.01);break;
+          case 'popcorn':mult+=Math.max(0,24-(j.round-s.start.round)*4);break;
+          case 'ramen':mult*=Math.max(1,2-(j.discards-s.start.discards)*.01);break;
           case 'acrobat':if(!left)mult*=3;break;
           case 'swashbuckler':mult+=j.slots.reduce((n,x)=>n+(x===s?0:x.sell),0);break;
           case 'throwback':mult*=1+.25*v;break;
-          case 'glass':mult*=1+.75*(j.broken+v);break;
+          case 'glass':mult*=1+.75*(j.broken-s.start.broken+v);break;
           case 'flower_pot':if(new Set(scored.filter(c=>c.r&&c.en!=='wild').map(c=>c.s)).size+scored.filter(c=>c.en==='wild').length>=4)mult*=3;break;
           case 'seeing_double':if(scored.some(c=>suit(c,2,j)&&scored.some(d=>d!==c&&d.r&&(d.en==='wild'||d.s!==2))))mult*=2;break;
           case 'duo':if(flags.pair)mult*=2;break;
@@ -280,8 +289,8 @@ const Jokers=(()=>{
           case 'stuntman':chips+=250;break;
           case 'drivers_license':if(deck.filter(c=>c.en||c.soul||c.stone).length>=16)mult*=3;break;
           case 'bootstraps':mult+=2*Math.floor(cash/5);break;
-          case 'caino':mult*=1+j.faces+v;break;
-          case 'yorick':mult*=1+Math.floor(j.discards/23);break;
+          case 'caino':mult*=1+j.faces-s.start.faces+v;break;
+          case 'yorick':mult*=1+Math.floor((j.discards-s.start.discards)/23);break;
           case 'ice':chips+=s.params.ice;break;
           case 'electric':mult+=s.params.electric;break;
           case 'dark':mult*=1+wins*s.params.dark;break;
@@ -292,15 +301,22 @@ const Jokers=(()=>{
     }
     return [chips,mult];
   }
+  function interestFor(j){
+    return Math.max(0,Math.min(j.interestCap??5,Math.floor(j.money/5)));
+  }
   function finish(j,won,deck,held,discards,cashout){
     if(!won)return 0;
+    if(j.market){
+      j.money-=j.rent;
+      for(const o of j.inventory)o.bonus+=j.f.gift||0;
+    }
     for(const c of held){
       const triggers=1+(j.f.mime||0)+Number(c.seal==='red');
       if(c.en==='gold')j.money+=3*triggers;
-      if(c.seal==='blue')j.items+=triggers;
+      if(c.seal==='blue')for(let i=0;i<triggers;i++)grant(j,'planet',j.lastKind);
     }
     // Held gold has already paid. Cash-out Joker rewards do not earn interest yet.
-    const interest=Math.max(0,Math.min(5,Math.floor(j.money/5)));
+    const interest=interestFor(j);
     for(const s of j.slots){
       switch(s.k){
         case 'egg':s.sell+=3;break;
@@ -311,18 +327,22 @@ const Jokers=(()=>{
         case 'to_the_moon':if(!cashout)j.money+=interest;break;
         case 'golden':j.money+=4;break;
         case 'satellite':j.money+=Math.min(12,s.v);break;
-        case 'campfire':s.gain=(j.isBoss?0:s.gain)+s.v*.25;break;
-        case 'chaos':if(s.v)j.saved+=5;break;
-        case 'astronomer':j.saved+=3*s.v;break;
+        case 'campfire':s.gain=(j.isBoss?0:s.gain)+(j.market?0:s.v*.25);break;
+        case 'chaos':if(!j.market&&s.v)j.saved+=5;break;
+        case 'astronomer':if(!j.market)j.saved+=3*s.v;break;
       }
     }
     for(const s of j.order)if(s){
-      if(s.k==='hallucination')for(let i=0;i<s.v;i++)if(j.chance(2))j.items++;
-      if(s.k==='perkeo'&&s.v)j.items++;
+      if(!j.market&&s.k==='hallucination')for(let i=0;i<s.v;i++)if(j.chance(2))j.items++;
+      if(!j.market&&s.k==='perkeo'&&s.v)j.items++;
     }
-    j.slots=j.slots.filter(s=>!(s.k==='gros_michel'&&j.chance(6)||s.k==='cavendish'&&j.chance(1000)||['turtle_bean','popcorn'].includes(s.k)&&j.round>=5));
+    j.slots=j.slots.filter(s=>{
+      if(s.k==='gros_michel'&&j.chance(6)){j.bananaGone=true;return false}
+      if(s.k==='cavendish'&&j.chance(1000))return false;
+      return !['turtle_bean','popcorn'].includes(s.k)||j.round-s.start.round<5;
+    });
     return interest*(1+(j.f.to_the_moon||0));
   }
-  return {cards,orbs,create,begin,discard,destroyed,before,score,finish,resolve};
+  return {cards,orbs,slot,grant,interestFor,create,begin,discard,destroyed,before,score,finish,resolve};
 })();
 if(typeof module!=='undefined')module.exports=Jokers;

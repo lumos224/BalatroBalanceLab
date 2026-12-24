@@ -9,7 +9,7 @@
 <main>
   <header class="between">
     <h1>小丑牌数值模拟</h1>
-    <select id="mode" aria-label="模拟方式"><option value="live">手动对局</option><option value="batch">批量对比</option></select>
+    <select id="mode" aria-label="模拟方式"><option value="live">经营模拟</option><option value="batch">批量对比</option></select>
   </header>
   <section class="panel team">
     <div class="between"><h2>小丑牌组合 <small id="slots"></small></h2><button id="choose">＋ 添加小丑牌</button></div>
@@ -30,7 +30,7 @@
       <div class="inner">
         <h2>牌局设置</h2>
         <div class="grid">
-          <label class="batch">打法<select id="strategy"></select></label>
+          <label>打法<select id="strategy"></select></label>
           <label>Boss 场景<select id="boss"></select></label>
           <label>起始底注<select id="first"></select></label>
           <label>结束底注<select id="last"></select></label>
@@ -53,12 +53,12 @@
         <label>手牌上限<input id="handSize" type="number" min="5" max="12" required></label>
 
         </div></details>
-        <button id="run">开始对局</button>
+        <button id="run">自动打完首关</button>
         <div id="progress"><i></i></div>
         <div id="state" role="status"></div>
       </div>
     </aside>
-    <section id="desk" class="panel overview" aria-label="手动对局"></section>
+    <section id="desk" class="panel overview" aria-label="经营模拟"></section>
     <article class="batch" hidden>
       <div class="panel overview">
         <div class="between"><h2 id="resultName">模拟结果</h2><span id="sample"></span></div>
@@ -73,13 +73,8 @@
         <small>每底注 3 关，失败后继续采样。区间通关要求所选盲注全部通过。含奖金、剩余手数和利息，未模拟商店购买。</small>
       </section>
       <details class="panel trace" id="breakdown"><summary>牌型分布与收益 <small>当前组合</small></summary><p id="benefit"></p><div id="distribution"></div></details>
-      <details class="panel trace"><summary>逐手复盘 <span id="traceSeed"></span></summary>
-        <div class="grid"><label>查看方案<select id="variant"></select></label><label>选择盲注<select id="blind"></select></label></div>
-        <p id="traceInfo"></p>
-        <div class="wide"><table><thead><tr><th>出牌</th><th>牌型</th><th>效果</th><th>筹码 × 倍率</th><th>得分</th></tr></thead><tbody id="history"></tbody></table></div>
-      </details>
     </article>
   </div>
 </main>
-<script src="catalog.js"></script><script src="jokers.js"></script><script src="engine.js"></script><script src="app.js"></script>
+<script src="catalog.js"></script><script src="jokers.js"></script><script src="engine.js"></script><script src="economy.js"></script><script src="app.js"></script>
 </body></html>

@@ -1,7 +1,7 @@
 'use strict';
 const $ = id => document.getElementById(id);
 const {initial,strategies,bosses,types}=Lab;
-let game=null,selected=[],latest=null,busy=false,reference=[],source='all';
+let game=null,latest=null,busy=false,reference=[],source='all';
 const pct=v=>(100*v).toFixed(1)+'%';
 const pp=v=>(v>0?'+':'')+(100*v).toFixed(2);
 const num=v=>!Number.isFinite(v)?"∞":Math.abs(v)>=1e10?v.toExponential(2):v.toLocaleString('zh-CN',{maximumFractionDigits:2});
@@ -38,6 +38,7 @@ function filterSource(value){
 $('sources').onclick=e=>{if(e.target.dataset.source)filterSource(e.target.dataset.source)};
 function fields(s,i){
   const x=Lab.catalog[s.k];
+  if(x.input&&live()&&['campfire','chaos','astronomer','hallucination','diet_cola','perkeo'].includes(s.k))return '';
   if(x.input)return '<label>'+x.input+'<input type="number" required min="0" max="'+(s.k==='perkeo'?1:1000)+'" value="'+s.v+'" data-idx="'+i+'"></label>';
   if(!x.fields)return '';
   return '<details '+(s.k==='custom'?'open':'')+'><summary>调整数值</summary>'+x.fields.map(([k,label,origin,min,max,step])=>
@@ -106,7 +107,7 @@ function scenario(config,s){
 }
 function preview(){
   const c=settings();
-  const k=c.strategy==='kings'?'pair':c.strategy==='royal'?'sf':c.strategy;
+  const k=c.strategy==='smart'?'high':c.strategy==='kings'?'pair':c.strategy==='royal'?'sf':c.strategy;
   const [a,b]=Lab.handBase(k,c.levels[k]||c.level);
   $('preview').textContent=Lab.packs[Lab.deckMode(c)]+ (live()?'': ' · '+types[k]+' '+num(a)+' × '+num(b))+'　小盲注 '+num(Lab.goalAt(c.first,c.stake))+' → '+num(Lab.goalAt(c.last,c.stake))+(c.stake>=4?' · 弃牌 −1':'');
 }
@@ -140,7 +141,7 @@ function edited(){
   preview();
   if(live()){
     $('state').textContent='';
-    $('run').textContent='开始对局';
+    $('run').textContent='自动打完首关';
     if(!game||game.done)intro();
     return;
   }
@@ -171,18 +172,6 @@ function compare(){
   const caution=test.left<8?' 牌库接近耗尽，建议缩短持有时间。':'';
   $('diagnosis').innerHTML=(hasComparison?'<b>'+msg+'</b>相对'+series[0].name+'的差值 95% 区间为 ['+pp(diff-margin)+', '+pp(diff+margin)+'] 个百分点。':'<b>空组合基准</b>添加小丑牌后运行模拟，即可查看组合带来的变化。')+caution;
   $('results').innerHTML=series.map(({name,stats:s,current,color})=>'<tr class="'+(current?'active':'')+'"><td>'+dot(color)+name+'</td><td>'+pct(s.rate)+'</td><td>'+pct(s.clear)+'</td><td>'+num(Math.round(s.mean))+'</td><td>'+s.left.toFixed(1)+'</td></tr>').join('');
-  $('variant').innerHTML=options(series.map(s=>s.name));
-  $('variant').value=String(series.length-1);
-  $('traceSeed').textContent='首局种子 '+config.seed;
-  $('blind').innerHTML=options(Array.from({length:test.perBlind.length},(_,i)=>'底注 '+(config.first+Math.floor(i/3))+' · '+['小盲注','大盲注','Boss'][i%3]));
-  trace();
-}
-function trace(){
-  if(!latest)return;
-  const {config,series}=latest, variant=series[+$('variant').value];
-  const blind=Lab.run(scenario(config,variant),'none',{},config.seed,true).blinds[+$('blind').value];
-  $('traceInfo').textContent=bosses[blind.boss]+'　'+num(blind.total)+' / '+num(blind.goal)+'　'+(blind.rescue?'骷髅先生救场':blind.won?'达标':'未达标')+'　✦ 表示灵魂牌';
-  $('history').innerHTML=blind.log.map(h=>'<tr><td>'+h.names+'</td><td>'+(h.royal?'皇家同花顺':types[h.kind])+' Lv.'+h.level+'</td><td>'+(h.effect||'—')+'</td><td>'+num(h.chips)+' × '+num(h.mult)+'</td><td>'+num(h.points)+'</td></tr>').join('')||'<tr><td colspan="5">牌库已空，无法出牌</td></tr>';
 }
 function lock(flag){
   busy=flag;
@@ -190,7 +179,7 @@ function lock(flag){
   document.querySelectorAll('aside input,aside select,.team button,.team input,.team select,#mode').forEach(el=>el.disabled=flag);
   $('choose').disabled=flag||lineup.length>=5;
   $('pin').disabled=flag||!lineup.length;
-  $('run').textContent=flag?'停止模拟':'▶　运行模拟';
+  $('run').textContent=flag?'停止模拟':'运行对比';
 }
 let cancel=false;
 async function batch(){
@@ -237,83 +226,140 @@ async function batch(){
 
 const live=()=>$('mode').value==='live';
 const desk=$('desk');
-const seals={red:'红封',gold:'金封',blue:'蓝封',purple:'紫封'};
-const editions={foil:'闪箔',holo:'镭射',poly:'多彩'};
-const enhancements={bonus:'奖励',mult:'倍率',glass:'玻璃',steel:'钢铁',lucky:'幸运',gold:'黄金',wild:'万能'};
+const money=n=>n<0?'−$'+num(-n):'$'+num(n);
+const delta=n=>(n>0?'+':'')+money(n);
+const blindName=v=>'底注 '+v.ante+' · '+['小盲注','大盲注',v.boss==='none'?'Boss':bosses[v.boss]][v.pos];
 function intro(){
-  desk.innerHTML='<h2>手动对局</h2><p>点击「开始对局」发牌。按点击顺序选 1 至 5 张牌，查看本手得分，再决定出牌或弃牌。</p>'+
-    '<p>局中点击箭头调整小丑牌顺序。过关保留资金、成长和牌库变化，失败即结束。</p>'+
-    '<small>标准牌库默认无加成。预览使用本局模拟种子，含随机触发。未模拟商店购买，Boss 仅在符合底注时生效。</small>';
+  const c=settings(),first=Lab.goalAt(c.first,c.stake);
+  const interest=Math.max(0,Math.min(5,Math.floor(c.money/5)))*(1+countMoon(c));
+  desk.innerHTML='<h2>经营模拟</h2><p>每次自动打完一个盲注。过关后，用奖金买牌、开包或刷新商店，也可以存钱吃利息。</p>'+
+    '<div class="opening">'+[['首关目标',num(first)+' 分'],['起始资金',money(c.money)],['当前预计利息',money(interest)]].map(([k,v])=>'<div><small>'+k+'</small><b>'+v+'</b></div>').join('')+'</div>'+
+    '<p>每剩一次出牌多拿 $1。每存 $5 多收 $1 基础利息，存到 $25 封顶。首店必有小丑包。</p>'+
+    '<small>默认空阵容开局，可自带测试组合。自动择优会参考牌型、等级和小丑牌。塔罗牌自动选目标，部分卡池和生成效果有简化。</small>';
 }
-function display(){
-  const view=game.state,v=view.summary||view;
-  const heading='底注 '+v.ante+' · '+['小盲注','大盲注','Boss · '+bosses[v.boss]][v.pos];
-  const log=v.actions.slice().reverse().map(line=>'<p>'+line+'</p>').join('');
-  desk.innerHTML='<div class="between"><h2>'+heading+'</h2><b>'+(v.items?'生成资源 '+v.items+'　':'')+'$'+num(v.money)+'</b></div>'+
-    '<div class="score">'+num(v.total)+' <small>/ '+num(v.goal)+'</small></div>'+
-    '<progress max="1" value="'+Math.min(1,v.total/v.goal)+'"></progress>';
-  if(view.summary){
-    const title=!v.won?'未过关':game.done?'区间通关':'过关';
-    desk.innerHTML+='<h2>'+title+(v.rescue?' · 骷髅先生救场':'')+'</h2><p>出牌 '+v.used+' 次　常规结算 +$'+num(v.payout)+'</p>'+
-      (game.done?'':'<button data-action="next">下一盲注</button>');
-    if(game.done){lock(false);$('run').textContent='重新开始'}
-  }else{
-    desk.innerHTML+='<div class="between"><span>出牌 '+v.hands+'　弃牌 '+v.drops+'　牌堆 '+v.pile+'</span><b>还差 '+num(v.goal-v.total)+'</b></div>'+
-      '<div id="order">'+v.team.map((k,i)=>'<span>'+(i?'<button data-move="'+i+'" aria-label="左移'+nameOf(k)+'">←</button>':'')+nameOf(k)+'</span>').join('')+'</div>'+
-      '<div id="hand">'+v.hand.map((c,i)=>{
-        const n=selected.indexOf(i);
-        return '<button data-index="'+i+'" aria-pressed="'+(n>=0)+'" class="'+([1,3].includes(c.s)?'red':'')+'" '+(selected.length===5&&n<0?'disabled':'')+'>'+
-          '<small>'+(n>=0?n+1:'')+'</small>'+Lab.label(c)+'<small>'+[enhancements[c.en],seals[c.seal],editions[c.edition]].filter(Boolean).join(' ')+'</small></button>';
-      }).join('')+'</div><p id="estimate" role="status"></p>'+
-      '<div class="tools"><button data-action="play" '+(!selected.length?'disabled':'')+'>出牌</button>'+
-      '<button data-action="discard" '+(!selected.length||!v.drops?'disabled':'')+'>弃牌</button></div>';
-    let info='按出牌顺序选择 1 至 5 张，重新点击可取消。';
-    if(selected.length){
-      const {kind,royal,level,result:r}=v.preview(selected);
-      const gap=v.goal-v.total-r.points;
-      info=(royal?'皇家同花顺':types[kind])+' Lv.'+level+'　'+num(r.chips)+' × '+num(r.mult)+' = '+num(r.points)+
-        (gap<=0?'　可过关':'　还差 '+num(gap))+(r.effect?' · '+r.effect:'');
-    }
-    $('estimate').textContent=info;
-    if(selected.length&&v.drops){
-      const {draws,suits}=v.odds(selected.length);
-      const chances=suits.map((p,i)=>'♠♥♣♦'[i]+' '+pct(p)).join('　');
-      $('estimate').insertAdjacentHTML('afterend','<small class="odds">若弃牌补 '+draws+' 张，至少摸到一张对应花色的概率（含万能牌）<br>'+chances+'</small>');
-    }
-  }
-  if(log)desk.insertAdjacentHTML('beforeend','<details open><summary>本关记录</summary>'+log+'</details>');
+const countMoon=c=>c.jokers.filter(s=>s.k==='to_the_moon').length;
+function ledger(s){
+  const t=s.history.at(-1);
+  const line=(label,value)=>'<div><span>'+label+'</span><b>'+value+'</b></div>';
+  const tx=t.transactions.map(x=>line(x.label,delta(x.change))).join('');
+  return '<div class="balance"><small>可用资金'+(s.credit?' · 可借至 −$20':'')+'</small><strong>'+money(s.money)+'</strong>'+
+    (s.done?'<small>本次经营已结束</small>':'<div>预计利息 <b>'+delta(s.interest)+'</b></div><small>'+
+      (s.nextInterest==null?'已达到利息上限':'再存 '+money(s.nextInterest-s.money)+' 可提高利息')+'</small>')+'</div>'+
+    '<div class="bill"><h3>本关收益 <b>'+delta(t.income)+'</b></h3>'+
+    line('开局余额',money(t.opening))+line('盲注奖金',delta(t.reward))+line('剩余出牌',delta(t.unused))+
+    line('牌效与自动出售',delta(t.effects))+(t.rent?line('租金',delta(-t.rent)):'')+line('利息',delta(t.interest))+
+    '<div class="subtotal">结算余额<b>'+money(t.balance)+'</b></div></div>'+
+    (tx?'<div class="bill trades"><h3>本店流水 <b>'+delta(s.money-t.balance)+'</b></h3>'+tx+'</div>':'');
 }
+function merchandise(s,o,i){
+  if(!o)return '<div class="goods sold">已'+(s.pack?'选取':'售出')+'</div>';
+  const cost=o.cost,after=s.money-cost;
+  const interest=Math.max(0,Math.min(s.cap,Math.floor((after-s.rent)/5)*s.interestRate));
+  const hint=o.reason||(!s.pack&&cost?'余 '+money(after)+' · 利息 '+money(interest):'');
+  const text=s.pack?'选取':({joker:'购买',voucher:'兑换',pack:'开包'}[o.type]||'买并使用');
+  return '<div class="goods '+o.type+'"><div class="between"><small>'+o.category+'</small>'+
+    (s.pack?'':'<b class="price">'+money(cost)+'</b>')+'</div><strong>'+o.name+'</strong><span>'+o.note+'</span>'+
+    '<div class="buy"><button data-do="'+(s.pack?'take':'buy')+'" data-i="'+i+'" aria-label="'+text+o.name+'" '+(o.reason?'disabled':'')+'>'+text+'</button>'+
+    '<small>'+hint+'</small></div></div>';
+}
+function inventory(s){
+  const row=s.team.map((slot,i)=>{
+    const x=Lab.catalog[slot.k];
+    const move=(action,label,arrow)=>'<button data-do="'+action+'" data-i="'+i+'" aria-label="'+label+x.name+'">'+arrow+'</button>';
+    const controls=(i?move('left','左移','←'):'')+(i<s.team.length-1?move('right','右移','→'):'')+
+      '<button class="sell" data-do="sell" data-i="'+i+'" aria-label="卖出'+x.name+'">卖 '+money(slot.sell)+'</button>';
+    return '<div class="holding"><div><b>'+x.name+'</b><small>'+x.note.split(' [')[0]+
+      (slot.progress?' · '+slot.progress:'')+'</small></div>'+(s.done?'':'<div class="moves">'+controls+'</div>')+'</div>';
+  }).join('');
+  const resources=s.inventory.map((o,i)=>{
+    const locked=s.pack||s.done;
+    const controls='<div class="moves"><button data-do="use" data-i="'+i+'" '+(o.reason?'disabled':'')+'>'+(o.reason||'使用')+'</button>'+
+      '<button class="sell" data-do="cash" data-i="'+i+'">卖 '+money(o.sale)+'</button></div>';
+    return '<div class="holding"><div><b>'+(o.negative?'负片 · ':'')+o.name+'</b><small>'+o.note+'</small></div>'+(locked?'':controls)+'</div>';
+  }).join('');
+  const supplies=resources?'<div class="inventory"><h2>消耗牌 <small>'+s.inventory.filter(x=>!x.negative).length+' / '+s.capacity+'　保留到下关或使用、出售</small></h2>'+resources+'</div>':'';
+  return supplies+'<div class="inventory"><h2>当前阵容 <small>'+s.team.length+' / 5</small></h2>'+
+    (row||'<small>暂无小丑牌</small>')+
+    (s.owned.length?'<p>优惠券　'+s.owned.join(' · ')+'</p>':'')+
+    '<details id="levelsNow"><summary>牌型等级 · 牌库 '+s.deck+' 张</summary><div class="levelGrid">'+
+    Object.entries(s.levels).map(([k,v])=>'<span>'+types[k]+' <b>Lv.'+v+'</b></span>').join('')+'</div></details></div>';
+}
+function audit(s){
+  let gains=0,costs=0,sales=0;
+  const rows=s.history.map(t=>{
+    let out=0,back=0;
+    gains+=t.income;
+    for(const x of t.transactions)if(x.change<0)out-=x.change;else back+=x.change;
+    costs+=out;sales+=back;
+    return '<tr><td>'+blindName(t)+'</td><td>'+num(t.total)+' / '+num(t.goal)+'</td><td>'+(types[t.best]||'—')+'</td><td>'+money(t.opening)+'</td><td>'+money(t.reward)+'</td><td>'+money(t.unused)+'</td><td>'+money(t.effects)+'</td><td>'+money(t.rent)+'</td><td>'+money(t.interest)+'</td><td>'+money(out)+'</td><td>'+money(back)+'</td><td>'+money(t.balance-out+back)+'</td></tr>';
+  });
+  return '<details id="audit" '+(s.done?'open':'')+'><summary>全程账本　<small>'+s.history.length+' 关 · 收益 '+money(gains)+' · 店内支出 '+money(costs)+' · 店内入账 '+money(sales)+'</small></summary>'+
+    '<div class="wide"><table><thead><tr><th>盲注</th><th>得分 / 目标</th><th>主力牌型</th><th>期初</th><th>奖金</th><th>余手</th><th>牌效</th><th>租金</th><th>利息</th><th>支出</th><th>店内入账</th><th>余额</th></tr></thead><tbody>'+rows.join('')+'</tbody></table></div></details>';
+}
+function display(s){
+  const t=s.receipt;
+  const keep=[...desk.querySelectorAll('details[open]')].map(x=>x.id);
+  const status=t.rescue?'骷髅先生救场':!t.won?'未过关':s.done?'区间通关':'已过关';
+  const next=s.done?'<button class="primary" data-do="reset">返回开局设置</button>':
+    '<div class="next"><label>下关打法<select id="nextStrategy" '+(s.pack?'disabled':'')+'>'+options(Economy.strategies)+'</select></label>'+
+      '<button class="primary" data-do="next" '+(s.pack?'disabled':'')+'>下一关 · '+num(s.next.goal)+' 分</button></div>';
+  const shopTitle=s.pack?s.pack.name+' · 还可选 '+s.pack.left+' 张':'商店';
+  const shopButton=s.pack?'<button data-do="skip">跳过剩余</button>':
+    '<button data-do="reroll" '+(s.canReroll?'':'disabled')+'>刷新 '+(s.reroll===0?'免费':money(s.reroll))+'</button>';
+  const goods=s.pack?s.pack.choices:s.offers;
+  const shop='<section class="shop"><div class="between"><h2>'+shopTitle+'</h2>'+shopButton+'</div>'+
+    '<div class="shelf">'+goods.map((o,i)=>merchandise(s,o,i)).join('')+'</div>'+
+    '<small>'+(s.pack?'选取后立即生效，也可卖出小丑牌腾出位置。':'余额与利息按扣款后估算，未计新牌效果。刷新只更换普通货位。')+'</small></section>';
+  desk.innerHTML='<div class="roundHead"><div><small>'+blindName(t)+'　<span class="'+(t.won?'win':'loss')+'">'+status+'</span></small>'+
+    '<h2>'+num(t.total)+' <small>/ '+num(t.goal)+' 分</small></h2>'+
+    (t.best?'<div class="lead">'+types[t.best]+' 贡献 '+num(t.bestPoints)+' 分</div>':'')+
+    '<small>出牌 '+t.used+' 次 · 弃牌 '+t.discards+' 次'+(s.next?'　下关 '+blindName(s.next):'')+'</small></div>'+next+'</div>'+
+    '<div class="market"><div class="finances">'+ledger(s)+'</div><div class="manage">'+
+    (s.done?'<h2>'+(t.won?'全部盲注已通过':'距目标还差 '+num(t.goal-t.total)+' 分')+'</h2>':shop)+inventory(s)+'</div></div>'+
+    audit(s)+'<div role="status" id="notice"></div>';
+  if(!s.done)$('nextStrategy').value=s.strategy;
+  for(const id of keep)if($(id))$(id).open=true;
+  $('run').hidden=s.done;
+}
+function reset(){
+  game=null;lock(false);$('run').hidden=false;edited();
+  window.scrollTo(0,0);
+}
+desk.onchange=e=>{
+  if(e.target.id==='nextStrategy')game.act('strategy',e.target.value);
+};
 desk.onclick=e=>{
-  const btn=e.target.closest('button');
+  const btn=e.target.closest('button[data-do]');
   if(!btn||btn.disabled)return;
-  const {index,action,move}=btn.dataset;
-  if(index!=null){
-    const i=+index;
-    selected=selected.includes(i)?selected.filter(x=>x!==i):selected.concat(i);
-  }else if(move!=null)game.act('move',[+move,+move-1]);
-  else{game.act(action,selected);selected=[]}
-  display();
-  if(game.done)desk.scrollIntoView({block:'nearest'});
-  if(index!=null)desk.querySelector('[data-index="'+index+'"]').focus({preventScroll:true});
+  const action=btn.dataset.do;
+  if(action==='reset')return reset();
+  try{
+    const wasPack=!!desk.querySelector('[data-do=skip]');
+    const s=game.act(action,+btn.dataset.i);
+    display(s);
+    if(action==='next')window.scrollTo(0,0);
+    else if(wasPack!==!!s.pack)desk.querySelector('.shop')?.scrollIntoView({block:'nearest'});
+  }catch(error){$('notice').textContent=error.message}
 };
 $('mode').onchange=()=>{
   document.body.className=live()?'live':'batchMode';
   $('pack').querySelector('[value="auto"]').disabled=live();
   if(live()&&$('pack').value==='auto')$('pack').value='normal';
-  $('strategy').disabled=live();
-  $('run').classList.remove('pending');
+  $('strategy').innerHTML=options(live()?Economy.strategies:strategies);
+  $('strategy').value=live()?'smart':initial.strategy;
+  renderTeam();$('run').classList.remove('pending');
   edited();
 };
-$('variant').onchange=$('blind').onchange=trace;
 $('run').onclick=()=>{
   if(!live())return batch();
-  if(game&&!game.done){
-    game=null;lock(false);edited();return;
+  if(game){
+    if(confirm('结束本次经营并返回开局设置？本次进度将清除。'))reset();
+    return;
   }
   if(!validate())return;
-  game=Lab.session(settings());selected=[];
-  lock(!game.done);$('run').textContent='结束对局';
-  display();
-  desk.scrollIntoView({block:'nearest'});
+  game=Economy.start(settings());
+  lock(true);$('run').textContent='结束本次经营';
+  display(game.state);
+  window.scrollTo(0,0);
 };
-renderTeam();$('mode').onchange();
+$('mode').onchange();
