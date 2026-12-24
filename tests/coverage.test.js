@@ -1,7 +1,7 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const L=require('../engine');
-const basic={...L.initial,first:1,last:1,support:0,hands:1,discards:0,strategy:'high'};
+const basic={...L.initial,first:1,last:1,pack:"auto",support:0,hands:1,discards:0,strategy:'high'};
 const play=(keys,opts={})=>L.run({...basic,...opts,jokers:keys.map(k=>({k,v:1}))},'none',{},224,true);
 const first=(...keys)=>play(keys).blinds[0].log[0];
 const hand=(r,same=false)=>r.map((r,i)=>({r,s:same?0:i%4}));

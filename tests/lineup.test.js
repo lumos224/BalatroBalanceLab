@@ -1,7 +1,7 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const L=require('../engine');
-const cfg={...L.initial,first:8,last:8,hands:4,support:0,strategy:'ff'};
+const cfg={...L.initial,first:8,last:8,hands:4,pack:"auto",support:0,strategy:'ff'};
 const run=(team,extra={})=>L.run({...cfg,...extra,jokers:team.map(x=>typeof x==='string'?{k:x}:x)},'none',{},224,true);
 const log=team=>run(team).blinds[0].log;
 test('empty hand, five original cards and original slot limits',()=>{
